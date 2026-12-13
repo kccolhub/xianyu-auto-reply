@@ -64,7 +64,7 @@ const AUTH_FOOTER_AD_SETTING_KEYS: Array<keyof AuthFooterAdSettings> = [
 ]
 
 const BOOLEAN_SYSTEM_SETTING_KEYS = [
-  'registration_enabled', 'user.recharge_registration_enabled', 'show_default_login_info',
+  'registration_enabled', 'show_default_login_info',
   'login_captcha_enabled', 'smtp_use_tls', 'smtp_use_ssl', 'runtime.is_exe_mode',
   'account.face_verify_timeout_disable', 'proxy.enabled', 'distribution.pickup_link_enabled',
   'withdraw.disabled',

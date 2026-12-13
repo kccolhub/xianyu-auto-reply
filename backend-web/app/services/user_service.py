@@ -43,23 +43,10 @@ from common.models.xy_account import XYAccount
 
 from common.schemas.user import AdminUserCreate, AdminUserUpdate, UserCreate, UserUpdate
 
-from common.services.system_setting_validation import (
-    RECHARGE_REGISTRATION_ENABLED_KEY,
-    parse_boolean_setting,
-)
-
 from common.utils.time_utils import get_beijing_now_naive
 
 
 
-
-
-def resolve_new_user_state(
-    recharge_setting: str | None, requested_status: UserStatus = UserStatus.ACTIVE,
-) -> tuple[UserStatus, bool]:
-    """开启充值注册时令新用户待付款，不降级管理员明确设置的封禁或删除状态。"""
-    pending = parse_boolean_setting(recharge_setting) and requested_status in {UserStatus.ACTIVE, UserStatus.INACTIVE}
-    return (UserStatus.INACTIVE if pending else requested_status, pending)
 
 
 class UserService:
@@ -135,12 +122,7 @@ class UserService:
 
 
     async def create_admin_user(self, payload: AdminUserCreate) -> User:
-        """读取充值注册开关，按有效的初始状态创建并返回管理员新增的用户。"""
-        recharge_setting = await self.session.scalar(
-            select(SystemSetting.value).where(SystemSetting.key == RECHARGE_REGISTRATION_ENABLED_KEY)
-        )
-        status, recharge_pending = resolve_new_user_state(recharge_setting, payload.status)
-
+        """按管理员指定的状态创建用户。"""
         user = User(
 
             username=payload.username,
@@ -153,8 +135,7 @@ class UserService:
 
             role=payload.role,
 
-            status=status,
-            recharge_activation_pending=recharge_pending,
+            status=payload.status,
 
             account_limit=payload.account_limit,
 
@@ -222,7 +203,6 @@ class UserService:
         *,
         role: UserRole | None = None,
         status: UserStatus = UserStatus.ACTIVE,
-        recharge_activation_pending: bool = False,
         commit: bool = True,
     ) -> User:
 
@@ -245,8 +225,6 @@ class UserService:
             role=role or UserRole.MEMBER,
 
             status=status,
-            recharge_activation_pending=recharge_activation_pending,
-
             expire_at=expire_at,
 
         )

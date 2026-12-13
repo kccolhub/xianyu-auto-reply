@@ -107,11 +107,7 @@ async def create_user(
         await session.rollback()
         return ApiResponse(success=False, message=f"创建用户失败: {str(exc)}")
 
-    message = (
-        "用户创建成功，充值注册已开启，账号已禁用"
-        if user.recharge_activation_pending else "用户创建成功"
-    )
-    return ApiResponse(success=True, message=message, data={"user": build_admin_user_payload(user)})
+    return ApiResponse(success=True, message="用户创建成功", data={"user": build_admin_user_payload(user)})
 
 
 @router.put("/users/{user_id}", response_model=ApiResponse)

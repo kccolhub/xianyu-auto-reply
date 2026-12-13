@@ -17,7 +17,6 @@ from app.services.payment_config_service import (
     CHANNEL_ZZCODE,
     PaymentConfigService,
 )
-from app.services.self_unblock_settlement import settle_unblock_notification
 from app.services.zzcode_service import (
     TRADE_SUCCESS,
     ZzcodeOrderResultUnknownError,
@@ -124,14 +123,6 @@ class PaymentCheckoutService:
             if order and order.status == "paid":
                 return {"success": True, "code": 200, "message": "支付订单已完成", "data": self._payment_data(order)}
             notified_trade_no = order.trade_no if order else None
-            if order and order.order_type == PAYMENT_ORDER_UNBLOCK:
-                # 下单结果未知和回调都先锁同一订单；总有一方能处理已验签的付款通知。
-                order.unblock_zzcode_checkout_unknown = True
-                await self.session.commit()
-                if notified_trade_no:
-                    settled = await self._settle_saved_zzcode_payment(order_no, notified_trade_no)
-                    if settled:
-                        return {"success": True, "code": 200, "message": "支付订单已完成", "data": self._payment_data(settled)}
             logger.error(
                 "码支付充值下单结果未知，保留待支付订单等待回调或人工核查: order_no=%s trade_no=%s exception=%s",
                 order_no, notified_trade_no, exc,
@@ -154,10 +145,6 @@ class PaymentCheckoutService:
         if not order:
             return {"success": False, "code": 40001, "message": "支付订单不存在", "data": None}
         actual_amount = target.get("money") or amount
-        is_unblock = order.order_type == PAYMENT_ORDER_UNBLOCK
-        if is_unblock and len(actual_amount) > 32:
-            logger.error("自助解封码支付应付金额超出存储范围: order_no=%s", order_no)
-            return {"success": False, "code": 40001, "message": "支付渠道返回的金额异常，请联系管理员", "data": None}
         if order.status in {"pending", "failed", "expired"}:
             order.amount = str(actual_amount)
             # 成功下单响应已经返回，此时订单最终应付金额已确定；即使上游未显式返回
@@ -176,14 +163,9 @@ class PaymentCheckoutService:
             settled = await self._settle_saved_zzcode_payment(order_no, saved_trade_no)
             if settled:
                 return {"success": True, "code": 200, "message": "支付订单已完成", "data": self._payment_data(settled)}
-            message = (
-                "支付已通知但解封处理失败，请联系管理员" if is_unblock
-                else "支付已通知但余额入账失败，请联系管理员"
-            )
-            return {"success": False, "code": 40001, "message": message, "data": None}
+            return {"success": False, "code": 40001, "message": "支付已通知但余额入账失败，请联系管理员", "data": None}
         if order.status in {"failed", "expired"}:
-            action = "解封" if is_unblock else "充值"
-            return {"success": False, "code": 40001, "message": f"支付订单已失效，请重新发起{action}", "data": None}
+            return {"success": False, "code": 40001, "message": "支付订单已失效，请重新发起充值", "data": None}
         return {"success": True, "code": 200, "message": "支付订单创建成功", "data": self._payment_data(order)}
 
     async def handle_alipay_notify(self, values: dict[str, Any]) -> bool:
@@ -271,7 +253,8 @@ class PaymentCheckoutService:
             logger.error("%s渠道与订单不匹配: order_no=%s order_channel=%s values=%s", source, order_no, order.channel, values)
             return False
         if order.order_type == PAYMENT_ORDER_UNBLOCK:
-            return await settle_unblock_notification(self.session, order, trade_no, paid_amount, source)
+            logger.warning("历史解封订单保留原记录，付款通知需人工核对: order_no=%s", order_no)
+            return False
         if channel == CHANNEL_ALIPAY:
             try:
                 received_amount = Decimal(paid_amount)

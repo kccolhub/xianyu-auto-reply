@@ -15,7 +15,7 @@ from app.api import deps
 from app.api.logout_route import LogoutAwareAuthRoute
 from app.core.config import get_settings
 from app.core.security import decode_access_token, decode_token
-from app.services.auth import AuthService, get_self_unblock_message
+from app.services.auth import AuthService
 from app.services.login_flow_service import perform_login
 from app.services.login_session_service import load_login_session_user, revoke_login_sessions
 from app.services.registration_flow_service import perform_registration
@@ -123,8 +123,7 @@ async def verify_token(
         return VerifyResponse(authenticated=False)
 
     if user.status != UserStatus.ACTIVE:
-        message = await get_self_unblock_message(session, user)
-        return VerifyResponse(authenticated=False, message=message)
+        return VerifyResponse(authenticated=False)
 
     return VerifyResponse(
         authenticated=True,
@@ -171,8 +170,7 @@ async def refresh_token(
     except ValueError as exc:
         return LoginResponse(success=False, message=str(exc))
     if user.status != UserStatus.ACTIVE:
-        message = await get_self_unblock_message(session, user)
-        return LoginResponse(success=False, message=message or "用户不存在或已被禁用")
+        return LoginResponse(success=False, message="用户不存在或已被禁用")
 
     # 生成新的access token和refresh token
     return LoginResponse(

@@ -31,8 +31,6 @@ export function BasicSettingsTab({
   onHiddenMenusChange,
   onHiddenMenusSave,
 }: BasicSettingsTabProps) {
-  const rechargeRegistrationEnabled = Boolean(settings?.['user.recharge_registration_enabled'])
-
   return (
     <div className="space-y-4">
       <div className="vben-card">
@@ -85,39 +83,6 @@ export function BasicSettingsTab({
               onChange={(checked) => setSettings((current) => current ? { ...current, 'account.face_verify_timeout_disable': checked } : null)}
               className="md:col-span-2"
             />
-            <ToggleSetting
-              title="充值注册"
-              description="开启后，自助注册和管理员新增的用户均设为禁用，可在首页自助解封菜单付款后启用。"
-              checked={rechargeRegistrationEnabled}
-              onChange={(checked) => setSettings((current) => current ? { ...current, 'user.recharge_registration_enabled': checked } : null)}
-              className="md:col-span-2"
-            />
-            {rechargeRegistrationEnabled && (
-              <div className="flex min-h-20 items-center justify-between gap-4 border-b border-slate-100 py-3 dark:border-slate-700 md:col-span-2">
-                <div>
-                  <label htmlFor="recharge-registration-amount" className="font-medium text-slate-900 dark:text-slate-100">
-                    充值金额（元）
-                  </label>
-                  <p id="recharge-registration-amount-tip" className="text-sm text-slate-500 dark:text-slate-400">
-                    必填，须大于 0，最多两位小数
-                  </p>
-                </div>
-                <input
-                  id="recharge-registration-amount"
-                  aria-describedby="recharge-registration-amount-tip"
-                  type="text"
-                  inputMode="decimal"
-                  required
-                  placeholder="0.00"
-                  value={settings?.['user.recharge_registration_amount'] ?? ''}
-                  onChange={(event) => {
-                    const amount = event.target.value
-                    setSettings((current) => current ? { ...current, 'user.recharge_registration_amount': amount } : null)
-                  }}
-                  className="input-ios w-28 text-center"
-                />
-              </div>
-            )}
           </div>
 
           <PasswordLoginModeSetting

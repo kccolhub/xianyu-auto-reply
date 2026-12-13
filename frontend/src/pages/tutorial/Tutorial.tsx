@@ -300,7 +300,7 @@ const tutorialData: TutorialSection[] = [
     id: 'other',
     icon: Info,
     title: '其他功能',
-    description: '意见反馈、广告申请、免责声明、关于等辅助功能。',
+    description: '意见反馈、广告申请和免责声明。',
     children: [
       {
         id: 'feedback',
@@ -325,12 +325,6 @@ const tutorialData: TutorialSection[] = [
         icon: AlertTriangle,
         title: '免责声明',
         description: '查看系统的免责声明和使用条款。',
-      },
-      {
-        id: 'about',
-        icon: Info,
-        title: '关于',
-        description: '查看系统版本信息和开发者信息。',
       },
     ],
   },

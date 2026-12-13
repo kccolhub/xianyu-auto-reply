@@ -39,7 +39,6 @@ from . import (
     chat_quick_phrase,
     chat_customer_order,
     payment,
-    self_unblock,
     popup_announcements,
     site_message_templates,
     site_message_notifications,
@@ -63,7 +62,6 @@ from . import (
     message,
     message_filters,
     notifications,
-    online_install,
     orders,
     order_trend,
     password_login,
@@ -161,7 +159,6 @@ api_router.include_router(distribution.router, prefix="/distribution", tags=["�
 api_router.include_router(distribution_dock_access.router, prefix="/distribution", tags=["分销管理"])
 api_router.include_router(card_dock.router, tags=["分销卡券"])  # 已定义prefix="/card-dock"
 api_router.include_router(payment.router, tags=["支付管理"])  # 已定义prefix="/payment"
-api_router.include_router(self_unblock.router)
 
 # AI回复
 api_router.include_router(ai.router, prefix="/ai-reply-settings", tags=["AI回复"])
@@ -251,9 +248,6 @@ api_router.include_router(chat_quick_phrase.router, tags=["在线聊天(新)快�
 api_router.include_router(chat_customer_order.router, tags=["在线聊天(新)客户订单"])  # 已定义prefix="/chat-new"
 # 版本检测（公开接口，无需登录即可查询版本信息）
 api_router.include_router(version.router, tags=["版本检测"])  # 已定义prefix="/version"
-
-# 在线安装（公开入口，无需登录，按访客会话隔离安装任务和日志）
-api_router.include_router(online_install.router, tags=["在线安装"])
 
 
 __all__ = ["api_router"]

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,11 +39,7 @@ from common.services.security_config_service import (
     save_security_values,
 )
 from common.services.system_setting_validation import (
-    RECHARGE_REGISTRATION_AMOUNT_KEY,
-    RECHARGE_REGISTRATION_ENABLED_KEY,
     WITHDRAW_FEE_RATE_KEY,
-    RechargeRegistrationSettingError,
-    normalize_recharge_registration_settings,
     normalize_withdraw_fee_rate,
     parse_boolean_setting,
 )
@@ -81,16 +77,10 @@ DEFAULT_LOGIN_SYSTEM_TITLE = "高效专业的\n闲鱼自动化管理平台"
 DEFAULT_LOGIN_SYSTEM_DESCRIPTION = "自动回复、智能客服、订单管理、数据分析，一站式解决闲鱼运营难题"
 DEFAULT_AUTH_FOOTER_AD_HTML = "© 2026 划算云服务器 ·<a href=\"http://www.hsykj.com\" target=\"_BLANK\">www.hsykj.com</a>"
 
-RECHARGE_REGISTRATION_DEFAULTS = {
-    RECHARGE_REGISTRATION_ENABLED_KEY: ("false", "是否开启充值注册"),
-    RECHARGE_REGISTRATION_AMOUNT_KEY: ("", "充值注册所需充值金额（元）"),
-}
-
 DEFAULT_SYSTEM_SETTINGS: dict[str, tuple[str, str | None]] = {
     **AUTH_SECURITY_DEFAULTS,
     **AD_PRICE_DEFAULTS,
     **PAYMENT_SETTING_DEFAULTS,
-    **RECHARGE_REGISTRATION_DEFAULTS,
     WITHDRAW_DISABLED_KEY: ("true", "是否禁止提交新的提现申请"),
     WITHDRAW_FEE_RATE_KEY: ("", "提现手续费百分比（%），最多两位小数，留空表示未配置"),
     AGENT_PICKUP_ENABLED_KEY: ("false", "是否开启代理提货链接（仅适用于 Backend-Web）"),
@@ -143,7 +133,6 @@ DEFAULT_SYSTEM_SETTINGS: dict[str, tuple[str, str | None]] = {
 # 不需要XSS转义的键（布尔值、数字等）
 NO_ESCAPE_KEYS = {
     *AUTH_SECURITY_DEFAULTS,
-    *RECHARGE_REGISTRATION_DEFAULTS,
     REGISTRATION_ENABLED_KEY,
     "show_default_login_info",
     "login_captcha_enabled",
@@ -335,7 +324,7 @@ class SystemSettingService:
             value = normalize_withdraw_fee_rate(value)
         if key in AD_PRICE_DEFAULTS:
             parse_ad_price(value)
-        if key in AUTH_SECURITY_DEFAULTS or key in RECHARGE_REGISTRATION_DEFAULTS:
+        if key in AUTH_SECURITY_DEFAULTS:
             await self.set_settings({key: (value, description)})
             return
         try:
@@ -399,40 +388,12 @@ class SystemSettingService:
             normalized_settings[key] = (value, description)
 
         try:
-            recharge_keys = settings.keys() & RECHARGE_REGISTRATION_DEFAULTS.keys()
             stmt = select(SystemSetting).where(SystemSetting.key.in_(tuple(settings)))
-            if recharge_keys:
-                # 锁定开关和金额，避免并发保存基于过期配置通过校验。
-                if self.session.get_bind().dialect.name == "sqlite":
-                    await self.session.execute(
-                        update(SystemSetting)
-                        .where(SystemSetting.key == RECHARGE_REGISTRATION_ENABLED_KEY)
-                        .values(value=SystemSetting.value, updated_at=SystemSetting.updated_at)
-                    )
-                read_keys = tuple(settings.keys() | RECHARGE_REGISTRATION_DEFAULTS.keys())
-                stmt = (
-                    select(SystemSetting)
-                    .where(SystemSetting.key.in_(read_keys))
-                    .order_by(SystemSetting.key)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
             if security_updates:
                 await save_security_values(self.session, security_task, security_updates)
             result = await self.session.execute(stmt)
             records = {record.key: record for record in result.scalars().all()}
 
-            if recharge_keys:
-                target = {
-                    key: records[key].value if key in records else default[0]
-                    for key, default in RECHARGE_REGISTRATION_DEFAULTS.items()
-                }
-                target.update({key: normalized_settings[key][0] for key in recharge_keys})
-                validated = normalize_recharge_registration_settings(
-                    target[RECHARGE_REGISTRATION_ENABLED_KEY], target[RECHARGE_REGISTRATION_AMOUNT_KEY],
-                )
-                for key in recharge_keys:
-                    normalized_settings[key] = (validated[key], normalized_settings[key][1])
 
             for key, (value, description) in normalized_settings.items():
                 if key in AUTH_SECURITY_DEFAULTS:
@@ -455,9 +416,6 @@ class SystemSettingService:
                     record.group = AUTH_SECURITY_GROUP
 
             await self.session.commit()
-        except RechargeRegistrationSettingError:
-            await self.session.rollback()
-            raise
         except Exception as exc:
             await self.rollback()
             logger.opt(exception=exc).error(

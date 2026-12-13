@@ -1,12 +1,9 @@
 /** 仪表盘展示当前用户统计与独立加载的订单趋势。 */
-import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { Activity, Calendar, MessageSquare, RefreshCw, Shield, ShoppingCart, Users, Package, Clock } from 'lucide-react'
 import { useAuthStore } from '@/store/authStore'
 import { OrderAmountChart } from '@/components/common/OrderAmountChart'
-import { PublicAdvertisements } from '@/components/common/PublicAdvertisements'
 import { RefreshButton } from '@/components/common/RefreshButton'
-import { usePublicAdvertisements } from '@/components/common/usePublicAdvertisements'
 import { AdminDashboardStats } from './AdminDashboardStats'
 import { useDashboardStats } from './useDashboardStats'
 
@@ -18,9 +15,6 @@ export function Dashboard() {
 
 function DashboardContent({ userId, token, isAdmin }: { userId: number; token: string; isAdmin: boolean }) {
   const { stats, adminSections, trend, loading, statsLoading, errors, blocked, checking, refresh } = useDashboardStats(userId, token, isAdmin)
-  const advertisements = usePublicAdvertisements()
-  const { loadAds } = advertisements
-  useEffect(() => { void loadAds() }, [loadAds])
 
   const refreshStats = () => refresh('stats')
   const statCards = [
@@ -80,7 +74,6 @@ function DashboardContent({ userId, token, isAdmin }: { userId: number; token: s
         </div>
       )}
 
-      <PublicAdvertisements placement="dashboard" {...advertisements} onRefresh={() => void loadAds(true)} />
 
       {isAdmin && !blocked && (
         <AdminDashboardStats data={adminSections} loading={loading} errors={errors} refreshing={statsLoading} onRefresh={refreshStats} />

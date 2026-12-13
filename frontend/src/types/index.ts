@@ -285,8 +285,6 @@ export interface SystemSettings {
   'runtime.is_exe_mode'?: boolean
   default_reply?: string
   registration_enabled?: boolean
-  'user.recharge_registration_enabled'?: boolean
-  'user.recharge_registration_amount'?: string
   show_default_login_info?: boolean
   login_captcha_enabled?: boolean
   'disclaimer.title'?: string
