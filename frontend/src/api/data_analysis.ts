@@ -89,8 +89,9 @@ export interface SellerSummaryResponse {
  */
 export const getSellerSummary = async (
   payload: SellerSummaryRequest,
+  signal?: AbortSignal,
 ): Promise<SellerSummaryResponse> => {
-  return post<SellerSummaryResponse>(`${DATA_ANALYSIS_PREFIX}/seller-summary`, payload)
+  return post<SellerSummaryResponse>(`${DATA_ANALYSIS_PREFIX}/seller-summary`, payload, { signal })
 }
 
 
@@ -129,6 +130,7 @@ export interface BrowseSummaryResponse {
  */
 export const getBrowseSummary = async (
   payload: BrowseSummaryRequest,
+  signal?: AbortSignal,
 ): Promise<BrowseSummaryResponse> => {
-  return post<BrowseSummaryResponse>(`${DATA_ANALYSIS_PREFIX}/browse-summary`, payload)
+  return post<BrowseSummaryResponse>(`${DATA_ANALYSIS_PREFIX}/browse-summary`, payload, { signal })
 }
