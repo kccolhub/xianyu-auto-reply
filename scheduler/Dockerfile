@@ -14,11 +14,6 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app
 ENV TZ=Asia/Shanghai
 
-# 配置国内镜像源
-RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
-    sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list 2>/dev/null || true
-RUN pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
-
 WORKDIR /app
 
 # 系统基础包：三个后端镜像共用该构建层
