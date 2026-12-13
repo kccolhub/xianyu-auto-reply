@@ -7,12 +7,13 @@
 3. 用户注册
 4. 用户登出
 """
-from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from app.api.logout_route import LogoutAwareAuthRoute
+from app.core.config import get_settings
 from app.core.security import decode_access_token, decode_token
 from app.services.auth import AuthService, get_self_unblock_message
 from app.services.login_flow_service import perform_login
@@ -22,6 +23,7 @@ from app.services.system_setting_service import SystemSettingService
 from app.services.user_login_log_service import UserLoginLogService
 from app.services.user_service import UserService
 from app.services.user_password_service import replace_user_password
+from common.db.initial_admin import create_initial_admin, initial_admin_setup_pending
 from common.models.user import User, UserRole, UserStatus
 from common.schemas.auth import LoginRequest, LoginResponse, VerifyResponse
 from common.schemas.common import ApiResponse
@@ -30,6 +32,60 @@ from common.services.email_verification_code_service import check_email_code
 from common.utils.http_utils import get_client_ip
 
 router = APIRouter(tags=["auth"], route_class=LogoutAwareAuthRoute)
+
+_LOOPBACK = {"127.0.0.1", "::1"}
+
+
+def _initial_admin_setup_enabled() -> bool:
+    settings = get_settings()
+    return settings.db_engine == "postgres" and settings.initial_admin_setup_enabled
+
+
+def _can_access_initial_admin_setup(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    return (
+        request.client is not None and request.client.host in _LOOPBACK
+        and request.headers.get("x-xianyu-setup-peer") in _LOOPBACK
+        and request.url.hostname in {"localhost", *_LOOPBACK}
+        and (origin is None or origin == f"{request.url.scheme}://{request.url.netloc}")
+    )
+
+
+class InitialAdminRequest(BaseModel):
+    password: SecretStr
+
+
+@router.get("/initial-admin", response_model=ApiResponse)
+async def get_initial_admin_setup(
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(deps.get_db_session),
+) -> ApiResponse:
+    response.headers["Cache-Control"] = "no-store"
+    required = _initial_admin_setup_enabled() and await initial_admin_setup_pending(session)
+    return ApiResponse(success=True, data={
+        "required": required,
+        "accessible": required and _can_access_initial_admin_setup(request),
+    })
+
+
+@router.post("/initial-admin", response_model=ApiResponse)
+async def set_initial_admin(
+    payload: InitialAdminRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(deps.get_db_session),
+) -> ApiResponse:
+    response.headers["Cache-Control"] = "no-store"
+    if not (_initial_admin_setup_enabled() and _can_access_initial_admin_setup(request)):
+        return ApiResponse(success=False, code=403, message="请通过本地端口转发初始化管理员")
+    password = payload.password.get_secret_value()
+    if not 16 <= len(password) <= 128 or not password.strip():
+        return ApiResponse(success=False, code=400, message="管理员密码须包含 16 至 128 个字符")
+    if not await create_initial_admin(session, password):
+        return ApiResponse(success=False, code=409, message="管理员已初始化，请登录")
+    return ApiResponse(success=True, message="管理员密码已设置，请登录")
+
 
 class ResetPasswordRequest(BaseModel):
     """重置密码请求"""

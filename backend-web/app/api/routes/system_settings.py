@@ -15,6 +15,7 @@ from loguru import logger
 
 from app.api import deps
 from app.api.security_settings_route import SecuritySettingsRoute
+from app.core.config import get_settings
 from app.services.auth_security_settings_service import AuthSecuritySettingsService
 from app.services.email_service import send_test_email
 from app.services.log_retention_service import refresh_log_retention_runtime
@@ -144,6 +145,8 @@ async def get_public_settings(
         "runtime.is_exe_mode",
     }
     all_settings["runtime.is_exe_mode"] = "true" if is_frozen() else "false"
+    if get_settings().initial_admin_setup_enabled:
+        all_settings["show_default_login_info"] = "false"
     return {k: v for k, v in all_settings.items() if k in public_keys}
 
 

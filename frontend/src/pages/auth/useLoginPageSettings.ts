@@ -7,7 +7,7 @@ import { useAuthStore } from '@/store/authStore'
 
 export function useLoginPageSettings(isAuthenticated: boolean) {
   const navigate = useNavigate()
-  const [showDefaultLogin, setShowDefaultLogin] = useState(true)
+  const [showDefaultLogin, setShowDefaultLogin] = useState(false)
   const [loginCaptchaEnabled, setLoginCaptchaEnabled] = useState<boolean | null>(null)
   const [loginBranding, setLoginBranding] = useState(() => getDefaultLoginBrandingSettings())
   const [authFooterAd, setAuthFooterAd] = useState(() => getDefaultAuthFooterAdSettings())

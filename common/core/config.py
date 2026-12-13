@@ -80,6 +80,7 @@ class BaseConfig(BaseSettings):
     db_user: str = ""
     db_password: str = Field(default="", repr=False)
     db_ssl_mode: str = "prefer"
+    initial_admin_setup_enabled: bool = False
     mysql_host: str = Field(default="localhost")
     mysql_port: int = Field(default=3306)
     mysql_user: str = Field(default="root")

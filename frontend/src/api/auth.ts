@@ -41,6 +41,17 @@ export const login = (data: LoginRequest): Promise<LoginResponse> => {
   return post(`${AUTH_PREFIX}/login`, data)
 }
 
+export interface InitialAdminStatus {
+  required: boolean
+  accessible: boolean
+}
+
+export const getInitialAdminStatus = (): Promise<ApiResponse<InitialAdminStatus>> =>
+  get(`${AUTH_PREFIX}/initial-admin`)
+
+export const initializeAdminPassword = (password: string): Promise<ApiResponse> =>
+  post(`${AUTH_PREFIX}/initial-admin`, { password }, { skipAuthRefresh: true })
+
 // 验证 Token
 export const verifyToken = (): Promise<{ authenticated: boolean; user_id?: number; username?: string; is_admin?: boolean; account_limit?: number | null }> => {
   return get(`${AUTH_PREFIX}/verify`)

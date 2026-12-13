@@ -20,6 +20,7 @@ from app.services.payment_config_service import (
     WITHDRAW_DISABLED_KEY,
     is_withdraw_disabled,
 )
+from common.db.initial_admin import INITIAL_ADMIN_SETUP_KEY
 from common.models.system_setting import SystemSetting
 from common.services.advertisement_types import AD_PRICE_DEFAULTS, parse_ad_price
 from common.services.auth_security_policy import (
@@ -55,6 +56,7 @@ from common.utils.text_utils import escape_xss
 # 敏感配置不通过通用系统设置接口返回或修改。
 # 服务间令牌由启动流程自动维护，避免在管理页面暴露或被误改。
 SENSITIVE_KEYS = {
+    INITIAL_ADMIN_SETUP_KEY,
     "admin_password_hash",
     "security.internal_api_token",
     "security.jwt_secret_key",

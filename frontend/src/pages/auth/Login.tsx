@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { User, Lock, Mail, KeyRound, Eye, EyeOff } from 'lucide-react'
 import { AuthNavbar } from '@/components/common/AuthNavbar'
 import { SafeHtml } from '@/components/common/SafeHtml'
-import { login, generateCaptcha, verifyCaptcha, sendVerificationCode } from '@/api/auth'
+import { login, generateCaptcha, verifyCaptcha, sendVerificationCode, getInitialAdminStatus, type InitialAdminStatus } from '@/api/auth'
 import { useAuthStore } from '@/store/authStore'
 import { useUIStore } from '@/store/uiStore'
 import { cn } from '@/utils/cn'
@@ -12,6 +12,7 @@ import { ButtonLoading } from '@/components/common/Loading'
 import { GeetestCaptcha, type GeetestResult } from '@/components/common/GeetestCaptcha'
 import { POPUP_ANNOUNCEMENT_SHOWN_KEY } from '@/components/common/PopupAnnouncementModal'
 import { LoginBrandingPanel, LoginMobileBranding } from './LoginBranding'
+import { InitialAdminForm } from './InitialAdminForm'
 import { useLoginPageSettings } from './useLoginPageSettings'
 import { useRegistrationStatus } from './useRegistrationStatus'
 
@@ -25,6 +26,7 @@ export function Login() {
   const [loginType, setLoginType] = useState<LoginType>('username')
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [initialAdmin, setInitialAdmin] = useState<InitialAdminStatus | null>(null)
   const { enabled: registrationEnabled } = useRegistrationStatus()
   const { showDefaultLogin, loginCaptchaEnabled, loginBranding, authFooterAd } = useLoginPageSettings(isAuthenticated)
 
@@ -47,6 +49,14 @@ export function Login() {
   // 极验滑动验证码状态
   const [geetestResult, setGeetestResult] = useState<GeetestResult | null>(null)
   const [geetestKey, setGeetestKey] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    getInitialAdminStatus()
+      .then((result) => { if (active && result.success) setInitialAdmin(result.data ?? null) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
 
   // 重置滑动验证码（登录失败时使用）
   const resetGeetest = () => {
@@ -253,6 +263,14 @@ export function Login() {
           <LoginMobileBranding settings={loginBranding} />
           {/* Login Card */}
           <div className="bg-white dark:bg-slate-800 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 p-5 sm:p-8">
+            {initialAdmin?.required && (
+              <InitialAdminForm accessible={initialAdmin.accessible} onComplete={(message) => {
+                setInitialAdmin(null)
+                setUsername('admin')
+                addToast({ type: 'success', message })
+              }} />
+            )}
+            {!initialAdmin?.required && <>
             <div className="mb-6">
               <h2 className="text-xl vben-card-title text-slate-900 dark:text-white">登录</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">欢迎回来，请登录您的账号</p>
@@ -485,6 +503,7 @@ export function Login() {
                 </button>
               </div>
             )}
+            </>}
           </div>
 
           {/* Footer */}

@@ -24,6 +24,7 @@ from loguru import logger
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError, SAWarning
 
+from common.core.config import get_settings
 from common.db.default_publish_addresses import (
     REMOVED_PUBLISH_ADDRESS_PREFIXES,
     build_default_publish_addresses,
@@ -46,6 +47,7 @@ from common.db.notification_schema import ensure_notification_schema
 from common.db.card_schema import ensure_card_schema
 from common.db.base_class import Base
 from common.db.idempotent_insert import insert_defaults
+from common.db.initial_admin import prepare_initial_admin_setup
 from common.db.auth_security_schema import ensure_auth_security_schema
 from common.db.registration_log_schema import ensure_registration_log_schema
 from common.db.query_indexes import ensure_query_indexes
@@ -2477,7 +2479,10 @@ class DatabaseInitializer:
             await conn.run_sync(Base.metadata.create_all)
             await self.init_data_dictionaries(conn)
             await ensure_fund_flow_dictionary(conn)
-            await self.seed_default_admin(conn)
+            if get_settings().initial_admin_setup_enabled:
+                await prepare_initial_admin_setup(conn)
+            else:
+                await self.seed_default_admin(conn)
             for key, value, description in self.DEFAULT_SETTINGS:
                 await insert_defaults(conn, SystemSetting.__table__, {
                     "key": key, "value": value, "description": description,
