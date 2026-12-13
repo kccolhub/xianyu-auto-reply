@@ -296,12 +296,9 @@ export function Orders() {
       if (result.success) {
         const syncData = result.data
         addToast({
-          type: 'success',
-          message: result.message || `同步完成：获取${syncData?.total_fetched || 0}条，新增${syncData?.new_inserted || 0}条，更新${syncData?.updated || 0}条`,
+          type: syncData?.failed || syncData?.errors?.length ? 'warning' : 'success',
+          message: result.message || '订单同步完成',
         })
-        if (syncData?.errors?.length) {
-          addToast({ type: 'error', message: `部分账号同步失败：${syncData.errors.slice(0, 2).join('；')}` })
-        }
         loadOrders(1, pageSize, filters)
       } else {
         addToast({ type: 'error', message: result.message || '获取闲鱼订单失败' })

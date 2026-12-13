@@ -13,10 +13,11 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from typing import Optional, Dict
 
 import aiohttp
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from loguru import logger
@@ -697,7 +698,9 @@ class OrderService:
                     return False
             
             # 检查订单是否已存在
-            existing_stmt = select(XYOrder).where(XYOrder.order_no == order_no)
+            existing_stmt = select(XYOrder).where(
+                XYOrder.order_no == order_no, XYOrder.account_id == account_id
+            )
             existing_result = await self.session.execute(existing_stmt)
             existing_order = existing_result.scalars().first()
             
@@ -739,7 +742,12 @@ class OrderService:
                     update_values['chat_id'] = chat_id
                 
                 if update_values:
-                    update_stmt = update(XYOrder).where(XYOrder.order_no == order_no).values(**update_values)
+                    if 'status' in update_values and status in stale_statuses:
+                        update_values['status'] = case(
+                            (XYOrder.status.in_(terminal_statuses), XYOrder.status),
+                            else_=status,
+                        )
+                    update_stmt = update(XYOrder).where(XYOrder.id == existing_order.id).values(**update_values)
                     await self.session.execute(update_stmt)
                     await self.session.commit()
                     logger.info(f"订单 {order_no} 已存在，更新字段: {update_values}")
@@ -879,15 +887,19 @@ class OrderService:
 
         account_id = account.account_id
         lock_name = f"order_sync:{account_id}"
-        try:
-            async with distributed_lock(
-                lock_name, expire=180, blocking=True, timeout=8
-            ) as lock:
+        async with AsyncExitStack() as stack:
+            try:
+                lock = await stack.enter_async_context(
+                    distributed_lock(lock_name, expire=180, blocking=True, timeout=8)
+                )
+            except Exception as exc:
+                # 只在获取 Redis 锁失败时降级。同步执行或提交失败应由调用方处理。
+                logger.warning(
+                    f"获取闲鱼订单: 账号 {account_id} 获取同步锁异常，降级无锁执行: {exc}"
+                )
+            else:
                 if not lock.is_locked:
-                    logger.info(
-                        f"获取闲鱼订单: 账号 {account_id} 同步锁被占用，"
-                        f"跳过本次（避免与其他同步任务并发）"
-                    )
+                    logger.info(f"获取闲鱼订单: 账号 {account_id} 同步锁被占用，已跳过")
                     return {
                         'total_fetched': 0,
                         'new_inserted': 0,
@@ -895,15 +907,7 @@ class OrderService:
                         'failed': 0,
                         'errors': ['账号同步锁被占用，已跳过'],
                     }
-                return await self._fetch_xianyu_orders_impl(
-                    account, query_code, max_pages, force_full_scan
-                )
-        except Exception as e:
-            # Redis 不可用等异常时降级为无锁执行，靠唯一约束兜底防止重复插入
-            logger.warning(
-                f"获取闲鱼订单: 账号 {account_id} 获取同步锁异常，"
-                f"降级无锁执行（依赖唯一约束兜底）: {e}"
-            )
+
             return await self._fetch_xianyu_orders_impl(
                 account, query_code, max_pages, force_full_scan
             )
@@ -1289,7 +1293,7 @@ class OrderService:
         price_vo = item.get('priceVO', {})
         right_vo = item.get('rightVO', {})
         
-        order_no = common.get('orderId', '')
+        order_no = str(common.get('orderId') or '').strip()
         if not order_no:
             return None
         
@@ -1338,8 +1342,8 @@ class OrderService:
         return {
             'order_no': order_no,
             'status': status,
-            'item_id': common.get('itemId', ''),
-            'buyer_id': buyer_info.get('buyerId', ''),
+            'item_id': str(common.get('itemId') or ''),
+            'buyer_id': str(buyer_info.get('buyerId') or ''),
             'buyer_nick': buyer_info.get('userNick', ''),
             'receiver_name': buyer_info.get('name', ''),
             'receiver_phone': buyer_info.get('phone', ''),
@@ -1373,9 +1377,16 @@ class OrderService:
 
         if existing:
             update_values = {}
-            # 始终更新状态
-            if parsed.get('status') and parsed['status'] != (existing.status or ''):
-                update_values['status'] = parsed['status']
+            incoming_status = parsed.get('status')
+            if incoming_status and incoming_status != existing.status:
+                if incoming_status in {'pending_payment', 'pending_ship', 'pending', 'paid', 'unknown'}:
+                    # 列表可能早于关闭推送；在写入时保护已关闭的订单。
+                    update_values['status'] = case(
+                        (XYOrder.status.in_(('cancelled', 'closed')), XYOrder.status),
+                        else_=incoming_status,
+                    )
+                else:
+                    update_values['status'] = incoming_status
             # 补充缺失数据
             if parsed.get('buyer_id') and not existing.buyer_id:
                 update_values['buyer_id'] = parsed['buyer_id']
@@ -1616,7 +1627,7 @@ class OrderService:
         buyer_info = item.get('buyerInfoVO', {})
         price_vo = item.get('priceVO', {})
 
-        order_no = common.get('orderId', '')
+        order_no = str(common.get('orderId') or '').strip()
         if not order_no:
             return None
 
@@ -1641,8 +1652,8 @@ class OrderService:
         return {
             'order_no': order_no,
             'status': status,
-            'item_id': common.get('itemId', ''),
-            'buyer_id': buyer_info.get('buyerId', ''),
+            'item_id': str(common.get('itemId') or ''),
+            'buyer_id': str(buyer_info.get('buyerId') or ''),
             'buyer_nick': buyer_info.get('userNick', ''),
             'amount': amount,
             'quantity': quantity,
@@ -1778,7 +1789,9 @@ class OrderDetailService:
             
             async with async_session_maker() as session:
                 # 查询现有订单
-                stmt = select(XYOrder).where(XYOrder.order_no == order_id)
+                stmt = select(XYOrder).where(
+                    XYOrder.order_no == order_id, XYOrder.account_id == self.cookie_id
+                )
                 result = await session.execute(stmt)
                 existing_order = result.scalars().first()
                 
@@ -1807,6 +1820,13 @@ class OrderDetailService:
                 
                 # 更新从API获取的详情
                 if detail:
+                    if detail.get('status') == 'cancelled' and existing_order.status not in {
+                        'cancelled', 'closed', 'completed', 'refunded',
+                    }:
+                        update_values['status'] = case(
+                            (XYOrder.status.in_(('closed', 'completed', 'refunded')), XYOrder.status),
+                            else_='cancelled',
+                        )
                     if detail.get('spec_name'):
                         update_values['spec_name'] = detail['spec_name']
                     if detail.get('spec_value'):
@@ -1834,7 +1854,7 @@ class OrderDetailService:
                         update_values['receiver_address'] = detail['receiver_address']
                 
                 if update_values:
-                    stmt = update(XYOrder).where(XYOrder.order_no == order_id).values(**update_values)
+                    stmt = update(XYOrder).where(XYOrder.id == existing_order.id).values(**update_values)
                     await session.execute(stmt)
                     await session.commit()
                     if api_failed:
@@ -2088,7 +2108,9 @@ class OrderDetailService:
                 
                 # 解析订单状态，检测小刀订单
                 elif render_type == 'orderStatusVO':
-                    status_nodes = comp_data.get('orderStatusNodeList', [])
+                    if (comp_data.get('orderStatusInfo') or {}).get('title') == '交易关闭':
+                        result['status'] = 'cancelled'
+                    status_nodes = comp_data.get('orderStatusNodeList') or []
                     for node in status_nodes:
                         node_title = node.get('title', '')
                         if node_title in ('已刀成', '待刀成'):

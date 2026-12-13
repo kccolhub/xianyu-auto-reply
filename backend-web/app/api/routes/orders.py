@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from loguru import logger
 
 from app.api import deps
+from common.db.error_messages import get_public_database_error_message
 from common.models.user import User
 from common.schemas.common import ApiResponse
 from common.schemas.order import OrderOut
@@ -214,6 +215,11 @@ async def fetch_xianyu_orders(
     updated = 0
     failed = 0
     errors: list[str] = []
+    accounts_completed = 0
+
+    # 同步事务回滚时保留账号资料，后续账号仍可继续同步。
+    for account in accounts:
+        order_service.session.expunge(account)
 
     for account in accounts:
         try:
@@ -223,16 +229,30 @@ async def fetch_xianyu_orders(
             total_fetched += result.get("total_fetched", 0)
             new_inserted += result.get("new_inserted", 0)
             updated += result.get("updated", 0)
-            failed += result.get("failed", 0)
-            for error in result.get("errors", []):
-                errors.append(f"{account.account_id}: {error}")
+            account_failed = result.get("failed", 0)
+            account_errors = result.get("errors", [])
+            failed += account_failed
+            if not account_failed and not account_errors:
+                accounts_completed += 1
+            errors.extend(f"{account.account_id}: {error}" for error in account_errors)
         except Exception as e:
+            await order_service.session.rollback()
             logger.error(f"同步闲鱼订单失败: account_id={account.account_id}, error={e}")
-            errors.append(f"{account.account_id}: {str(e)}")
+            error = get_public_database_error_message(e) or "订单同步失败，请稍后重试"
+            errors.append(f"{account.account_id}: {error}")
+
+    has_issues = bool(errors or failed)
+    sync_completed = accounts_completed > 0 or total_fetched > 0
+    if not sync_completed:
+        message = errors[0] if errors else f"订单同步失败，共 {failed} 条订单处理失败"
+    elif has_issues:
+        message = f"订单部分同步完成，成功处理 {total_fetched} 条订单"
+    else:
+        message = f"同步完成，共处理 {len(accounts)} 个账号"
 
     return {
-        "success": True,
-        "message": f"同步完成，共处理 {len(accounts)} 个账号",
+        "success": sync_completed,
+        "message": message,
         "data": {
             "total_fetched": total_fetched,
             "new_inserted": new_inserted,
@@ -430,7 +450,8 @@ async def cancel_order(
         return ApiResponse(success=False, message="当前订单状态不可取消")
     if not order.account_id:
         return ApiResponse(success=False, message="订单缺少账号信息")
-    if not await account_service.get_account_for_user(owner_id, order.account_id):
+    account = await account_service.get_account_for_user(owner_id, order.account_id)
+    if not account:
         return ApiResponse(success=False, message="账号不存在")
 
     status_result = await websocket_client.get_account_status(order.account_id)
@@ -438,6 +459,11 @@ async def cancel_order(
         return ApiResponse(success=False, message="账号未连接，请先启动账号")
     result = await websocket_client.cancel_order(order.account_id, order.order_no)
     if not result.get("success"):
+        # 买家可能已关闭订单，先用平台详情校正本地状态。
+        await OrderDetailService(order.account_id, account.cookie).fetch_and_update_order_detail(order.order_no)
+        await order_service.session.refresh(order, attribute_names=["status"])
+        if order.status in {"cancelled", "closed"}:
+            return ApiResponse(success=True, message="交易已关闭，订单状态已同步")
         return ApiResponse(success=False, message=result.get("message", "取消订单失败"))
     return ApiResponse(success=True, message="订单已取消", data=result.get("data"))
 

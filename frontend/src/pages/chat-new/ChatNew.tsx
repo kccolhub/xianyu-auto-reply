@@ -909,7 +909,11 @@ export function ChatNew() {
     setLoadingOrders(true)
     try {
       const res = await fetchXianyuOrders(activeAccountId)
-      addToast({ message: res.message || '订单同步完成', type: res.success ? 'success' : 'error' })
+      const incomplete = Boolean(res.data?.failed || res.data?.errors?.length)
+      addToast({
+        message: res.message || (res.success ? '订单同步完成' : '订单同步失败'),
+        type: res.success ? (incomplete ? 'warning' : 'success') : 'error',
+      })
       await loadCustomerOrders()
     } catch (e: any) {
       addToast({ message: e.message || '同步订单失败', type: 'error' })

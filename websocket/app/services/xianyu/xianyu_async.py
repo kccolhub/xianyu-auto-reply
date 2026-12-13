@@ -943,7 +943,9 @@ class XianyuAsync:
                     
                     # 处理订单状态（参照旧框架_process_order_status_handler）
                     # 如果是付款相关消息，异步获取订单详情
-                    await self._process_order_status(raw_message, send_message, item_id, send_user_id, msg_time)
+                    await self._process_order_status(
+                        raw_message, send_message, item_id, send_user_id, is_plain_text=is_plain_text
+                    )
 
                     # 处理退款状态：收到退款卡片消息时将订单状态更新为退款中（不中断后续流程）
                     await self._process_refund_status(
@@ -1011,7 +1013,9 @@ class XianyuAsync:
                     is_plain_text = bool(parsed_message.get("is_plain_text", False))
                     
                     # 处理订单状态（获取订单详情）
-                    await self._process_order_status(raw_message, send_message, item_id, send_user_id, msg_time)
+                    await self._process_order_status(
+                        raw_message, send_message, item_id, send_user_id, is_plain_text=is_plain_text
+                    )
                     
                     # 检查是否是自动发货触发消息
                     if auto_reply_service.is_auto_delivery_trigger(send_message):
@@ -1297,7 +1301,9 @@ class XianyuAsync:
             logger.error(f"【{self.cookie_id}】提取订单ID失败: {e}")
             return ""
     
-    async def _process_order_status(self, message: dict, send_message: str, item_id: str, buyer_id: str, msg_time: str) -> None:
+    async def _process_order_status(
+        self, message: dict, send_message: str, item_id: str, buyer_id: str, *, is_plain_text: bool
+    ) -> None:
         """处理订单状态（参照旧框架_process_order_status_handler）
         
         当检测到付款相关消息时：
@@ -1309,9 +1315,16 @@ class XianyuAsync:
             send_message: 消息内容
             item_id: 商品ID
             buyer_id: 买家ID
-            msg_time: 消息时间
+            is_plain_text: 是否为买家普通文本
         """
         try:
+            if send_message == '[未付款，买家关闭了订单]' and not is_plain_text:
+                order_id = self._extract_order_id(message)
+                if order_id:
+                    # 由平台订单详情确认关闭。聊天文案只用于触发查询。
+                    asyncio.create_task(self._fetch_order_detail_async(order_id))
+                return
+
             # 付款相关消息列表（参照旧框架）
             fetch_detail_messages = [
                 '[我已拍下，待付款]',
