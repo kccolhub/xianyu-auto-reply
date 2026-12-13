@@ -19,7 +19,7 @@ from loguru import logger
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from common.db.redis_client import get_redis_client
+from common.db.redis_client import get_redis_client, redis_key
 from common.models.xy_account import XYAccount
 from common.utils.xianyu_utils import generate_sign, trans_cookies
 
@@ -57,7 +57,7 @@ async def get_user_info(
         {"avatar": "头像URL", "nick": "昵称"} 或 None
     """
     # 1. 检查 Redis 缓存
-    cache_key = f"{AVATAR_CACHE_PREFIX}{cid}"
+    cache_key = redis_key(f"{AVATAR_CACHE_PREFIX}{cid}")
     try:
         redis = await get_redis_client()
         cached = await redis.get(cache_key)

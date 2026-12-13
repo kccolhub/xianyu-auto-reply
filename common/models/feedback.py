@@ -46,7 +46,7 @@ class Feedback(TimestampMixin, Base):
         comment="是否已解决"
     )
     resolved_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(),
         comment="解决时间"
     )
     admin_reply: Mapped[str | None] = mapped_column(Text, comment="管理员回复（兼容旧数据）")

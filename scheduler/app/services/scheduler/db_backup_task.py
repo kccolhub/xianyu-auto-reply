@@ -62,6 +62,8 @@ class DbBackupTaskService:
 
         若已有备份在执行中，则跳过本次执行（避免并发重复备份）。
         """
+        if get_settings().db_engine == "postgres":
+            raise RuntimeError("PostgreSQL 数据库备份由集群统一管理")
         if self._lock.locked():
             logger.warning(f"【{self.task_name}】已有备份正在执行，跳过本次触发")
             return

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from common.db.session import async_session_maker
 from common.models.token_cache import TokenCache
@@ -307,19 +308,19 @@ async def upsert_token_cache(
     for attempt in range(1, attempts + 1):
         try:
             async with async_session_maker() as session:
-                statement = insert(TokenCache).values(
-                    user_id=clean_user_id,
-                    token=clean_token,
-                    device_id=clean_device_id,
-                    expire_at=expire_at,
-                )
-                statement = statement.on_duplicate_key_update(
-                    token=statement.inserted.token,
-                    device_id=statement.inserted.device_id,
-                    expire_at=statement.inserted.expire_at,
-                    renew_expire_at=None,
-                    updated_at=get_beijing_now_naive(),
-                )
+                replacements = {
+                    "token": clean_token,
+                    "device_id": clean_device_id,
+                    "expire_at": expire_at,
+                    "renew_expire_at": None,
+                    "updated_at": get_beijing_now_naive(),
+                }
+                values = {"user_id": clean_user_id, **replacements}
+                if session.get_bind().dialect.name == "postgresql":
+                    statement = postgres_insert(TokenCache).values(**values)
+                    statement = statement.on_conflict_do_update(index_elements=["user_id"], set_=replacements)
+                else:
+                    statement = insert(TokenCache).values(**values).on_duplicate_key_update(**replacements)
                 await session.execute(statement)
                 await session.commit()
             break

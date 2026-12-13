@@ -25,7 +25,7 @@ class GoofishCrawlJob(TimestampMixin, Base):
     detail_limit: Mapped[int] = mapped_column(Integer, default=20, nullable=False, comment="抓取详情数量上限")
 
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, comment="是否启用")
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最近一次执行时间")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最近一次执行时间")
     last_error: Mapped[str | None] = mapped_column(Text, comment="最近一次错误信息")
 
 

@@ -43,8 +43,8 @@ class XYAccount(TimestampMixin, Base):
     auto_confirm: Mapped[bool] = mapped_column(Boolean, default=False, comment="自动确认发货")
     show_browser: Mapped[bool] = mapped_column(Boolean, default=False, comment="显示浏览器")
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSON, comment="元数据")
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后登录时间")
-    last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后刷新时间")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后登录时间")
+    last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后刷新时间")
     
     # 代理配置字段
     proxy_type: Mapped[str | None] = mapped_column(String(20), default="none", comment="代理类型")

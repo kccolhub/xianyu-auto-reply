@@ -51,8 +51,8 @@ class XYCatalogItem(Base):
     ai_prompt: Mapped[str | None] = mapped_column(Text, comment="商品AI提示词")
     is_polished: Mapped[bool | None] = mapped_column("is_polished", default=False, comment="是否擦亮")
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSON, comment="商品元数据")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), comment="创建时间")
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=datetime.now, comment="更新时间")
+    created_at: Mapped[datetime] = mapped_column(DateTime(), comment="创建时间")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(), onupdate=datetime.now, comment="更新时间")
 
     account: Mapped["XYAccount"] = relationship(
         "XYAccount",

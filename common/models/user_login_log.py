@@ -50,7 +50,7 @@ class XYUserLoginLog(Base):
     # 结果说明：成功提示或失败原因
     result_message: Mapped[str | None] = mapped_column(String(512), comment="结果说明")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(),
         server_default=func.now(),
         comment="创建时间",
     )

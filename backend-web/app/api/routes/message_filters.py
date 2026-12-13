@@ -13,11 +13,13 @@ from __future__ import annotations
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import text
+from sqlalchemy import insert, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import deps
 from common.models.user import User
+from common.models.message_filter import MessageFilter
 from common.schemas.common import ApiResponse
 from common.utils.auth_scope import resolve_owner_scope
 from app.services.account_service import AccountService
@@ -112,11 +114,6 @@ async def _create_message_filter_records(
           AND filter_type = :filter_type
         LIMIT 1
     """)
-    insert_sql = text("""
-        INSERT INTO xy_message_filters (account_id, keyword, filter_type, enabled)
-        VALUES (:account_id, :keyword, :filter_type, 1)
-    """)
-    last_insert_sql = text("SELECT LAST_INSERT_ID() as id")
     created_ids: List[int] = []
     failed_items: List[dict] = []
 
@@ -142,19 +139,12 @@ async def _create_message_filter_records(
                     )
                     continue
 
-                await session.execute(
-                    insert_sql,
-                    {
-                        "account_id": account_id,
-                        "keyword": normalized_keyword,
-                        "filter_type": filter_type,
-                    },
-                )
+                result = await session.execute(insert(MessageFilter.__table__).values(
+                    account_id=account_id, keyword=normalized_keyword, filter_type=filter_type, enabled=1,
+                ))
+                filter_id = result.inserted_primary_key[0]
                 await session.commit()
-                result = await session.execute(last_insert_sql)
-                row = result.fetchone()
-                if row is not None:
-                    created_ids.append(row.id)
+                created_ids.append(filter_id)
             except Exception as exc:
                 await session.rollback()
                 error_message = "已存在" if "Duplicate entry" in str(exc) else str(exc)
@@ -223,9 +213,7 @@ async def get_message_filters(
     params = {f"acc_{i}": acc_id for i, acc_id in enumerate(account_ids)}
     
     sql = text(f"""
-        SELECT id, account_id, keyword, filter_type, enabled, 
-               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') as created_at,
-               DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') as updated_at
+        SELECT id, account_id, keyword, filter_type, enabled, created_at, updated_at
         FROM xy_message_filters 
         WHERE account_id IN ({placeholders})
         ORDER BY created_at DESC
@@ -241,8 +229,8 @@ async def get_message_filters(
             "keyword": row.keyword,
             "filter_type": row.filter_type,
             "enabled": bool(row.enabled),
-            "created_at": row.created_at,
-            "updated_at": row.updated_at,
+            "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else None,
+            "updated_at": row.updated_at.strftime("%Y-%m-%d %H:%M:%S") if row.updated_at else None,
         }
         for row in rows
     ]
@@ -353,13 +341,13 @@ async def update_message_filter(
         return ApiResponse(success=True, message="无需更新")
 
     try:
-        sql = text(f"UPDATE xy_message_filters SET {', '.join(updates)} WHERE id = :id")
+        sql = text(f"UPDATE xy_message_filters SET {', '.join(updates)}, updated_at = NOW() WHERE id = :id")
         await session.execute(sql, params)
         await session.commit()
         return ApiResponse(success=True, message="更新成功")
     except Exception as e:
         await session.rollback()
-        if "Duplicate entry" in str(e):
+        if isinstance(e, IntegrityError) and (getattr(e.orig, "sqlstate", None) == "23505" or "Duplicate entry" in str(e)):
             return ApiResponse(success=False, message="该账号下已存在相同的关键词和过滤类型组合")
         raise HTTPException(status_code=500, detail=f"更新失败: {str(e)}")
 
@@ -473,7 +461,7 @@ async def toggle_message_filter(
     
     new_enabled = 0 if row.enabled else 1
     await session.execute(
-        text("UPDATE xy_message_filters SET enabled = :enabled WHERE id = :id"),
+        text("UPDATE xy_message_filters SET enabled = :enabled, updated_at = NOW() WHERE id = :id"),
         {"id": filter_id, "enabled": new_enabled}
     )
     await session.commit()

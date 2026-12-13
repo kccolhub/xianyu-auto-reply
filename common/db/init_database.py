@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from loguru import logger
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError, SAWarning
 
 from common.db.default_publish_addresses import (
@@ -34,7 +34,7 @@ from common.db.site_message_template_schema import ensure_site_message_template_
 from common.db.delivery_timeout_schema import ensure_delivery_timeout_index
 from common.db.scheduled_publish_rule_schema import ensure_scheduled_publish_rule_schema
 from common.db.payment_schema import ensure_payment_schema
-from common.db.fund_flow_schema import ensure_fund_flow_schema
+from common.db.fund_flow_schema import ensure_fund_flow_dictionary, ensure_fund_flow_schema
 from common.db.login_session_schema import ensure_login_session_schema
 from common.db.item_query_indexes import ensure_item_query_indexes
 from common.db.api_keyword_schema import ensure_api_keyword_schema
@@ -44,6 +44,8 @@ from common.db.user_login_log_dictionary import ensure_user_login_result_diction
 from common.db.user_anomaly_dictionary import ensure_user_anomaly_dictionary
 from common.db.notification_schema import ensure_notification_schema
 from common.db.card_schema import ensure_card_schema
+from common.db.base_class import Base
+from common.db.idempotent_insert import insert_defaults
 from common.db.auth_security_schema import ensure_auth_security_schema
 from common.db.registration_log_schema import ensure_registration_log_schema
 from common.db.query_indexes import ensure_query_indexes
@@ -51,8 +53,13 @@ from common.db.session import async_engine, async_session_maker
 from common.db.query_conditions import not_deleted
 from common.models.card import Card
 from common.models.card_item_relation import CardItemRelation
+from common.models.data_dictionary import XYDataDictionary
 from common.models.listing_monitor_item import LISTING_MONITOR_ITEM_QUERY_INDEXES, ListingMonitorItem
+from common.models.publish_address import PublishAddress
 from common.models.risk_control_log import RISK_LOG_CREATED_INDEX, XYRiskControlLog
+from common.models.scheduled_task import ScheduledTask
+from common.models.system_setting import SystemSetting
+from common.models.user import User, UserRole, UserStatus
 from common.services.notification_types import NOTIFICATION_TYPE_DICTIONARY
 from common.utils.time_utils import get_beijing_now_naive
 from common.utils.security import generate_secret_key, get_password_hash
@@ -2347,6 +2354,10 @@ class DatabaseInitializer:
             logger.info("=" * 50)
             logger.info("开始初始化数据库...")
 
+            if async_engine.dialect.name == "postgresql":
+                await self.init_postgres()
+                return
+
             # 命名锁串行化多个 Backend-Web 实例的建表和迁移，避免争抢元数据锁。
             async with init_advisory_lock():
                 # 使用上下文管理器抑制初始化时的重复警告日志
@@ -2375,7 +2386,8 @@ class DatabaseInitializer:
                         await ensure_notification_schema(conn)
 
                     # 1.1 初始化所有枚举数据字典
-                    await self.init_data_dictionaries()
+                    async with ddl_connection() as conn:
+                        await self.init_data_dictionaries(conn)
 
                     # 注册日志与注册验证码邮件审计依赖长文本字段、索引和中文字典。
                     async with ddl_connection() as conn:
@@ -2454,6 +2466,48 @@ class DatabaseInitializer:
         "scheduled_polish_log": "xy_scheduled_polish_log",
     }
 
+    async def init_postgres(self):
+        """使用模型创建 PostgreSQL 空库并在同一事务补齐默认数据。"""
+        async with async_engine.begin() as conn:
+            await conn.exec_driver_sql("SET LOCAL lock_timeout = '30s'")
+            await conn.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
+                {"name": INIT_ADVISORY_LOCK_NAME},
+            )
+            await conn.run_sync(Base.metadata.create_all)
+            await self.init_data_dictionaries(conn)
+            await ensure_fund_flow_dictionary(conn)
+            await self.seed_default_admin(conn)
+            for key, value, description in self.DEFAULT_SETTINGS:
+                await insert_defaults(conn, SystemSetting.__table__, {
+                    "key": key, "value": value, "description": description,
+                }, ("key",))
+            for code, name, interval, enabled, description in self.DEFAULT_SCHEDULED_TASKS:
+                if code == "db_backup":
+                    enabled = False
+                    description = "由 PostgreSQL 集群统一管理备份"
+                await insert_defaults(conn, ScheduledTask.__table__, {
+                    "task_code": code, "task_name": name, "interval_seconds": interval,
+                    "enabled": bool(enabled), "description": description,
+                }, ("task_code",))
+            await ensure_auth_security_schema(conn)
+            await ensure_registration_log_schema(conn)
+            await ensure_api_keyword_schema(conn)
+            addresses = PublishAddress.__table__
+            existing = set((await conn.execute(
+                select(addresses.c.search_keyword).where(addresses.c.account_id.is_(None))
+            )).scalars())
+            rows = [
+                {"name": address, "search_keyword": address, "sort_order": order,
+                 "remark": "系统初始化默认地址"}
+                for order, address in enumerate(build_default_publish_addresses(), start=1)
+                if address not in existing
+            ]
+            if rows:
+                await conn.execute(insert(addresses), rows)
+        await self.init_redis_platform_day()
+        logger.info("PostgreSQL 初始化完成")
+
     async def create_all_tables(self):
         """创建所有数据表"""
         logger.info("开始创建数据表...")
@@ -2477,7 +2531,7 @@ class DatabaseInitializer:
         # 执行索引迁移
         await self.migrate_indexes()
     
-    async def init_data_dictionaries(self):
+    async def init_data_dictionaries(self, conn):
         """幂等初始化数据字典中的枚举值。"""
         items = (
             # 用户结算记录结果与收款方式：管理员修改选项和中文展示统一从字典读取。
@@ -2521,37 +2575,21 @@ class DatabaseInitializer:
             (NOTIFICATION_TYPE_DICTIONARY, "account", "账号状态", 30),
             (NOTIFICATION_TYPE_DICTIONARY, "monitor", "上新监控", 40),
         )
-        async with ddl_connection() as conn:
-            await ensure_user_role_dictionary(conn)
-            await ensure_user_status_dictionary(conn)
-            await ensure_user_login_result_dictionary(conn)
-            await ensure_user_anomaly_dictionary(conn)
-            for dict_type, dict_value, dict_label, sort_order in items:
-                await conn.execute(
-                    text(
-                        "INSERT IGNORE INTO xy_data_dictionaries "
-                        "(dict_type, dict_value, dict_label, sort_order, enabled) "
-                        "VALUES (:dict_type, :dict_value, :dict_label, :sort_order, 1)"
-                    ),
-                    {
-                        "dict_type": dict_type,
-                        "dict_value": dict_value,
-                        "dict_label": dict_label,
-                        "sort_order": sort_order,
-                    },
-                )
-            await conn.execute(
-                text(
-                    "UPDATE xy_data_dictionaries SET enabled = 0 "
-                    "WHERE dict_type = :dict_type "
-                    "AND dict_value IN (:notification_email, :auto_reply_notification)"
-                ),
-                {
-                    "dict_type": "email_trigger_operation",
-                    "notification_email": "notification_email",
-                    "auto_reply_notification": "auto_reply_notification",
-                },
-            )
+        await ensure_user_role_dictionary(conn)
+        await ensure_user_status_dictionary(conn)
+        await ensure_user_login_result_dictionary(conn)
+        await ensure_user_anomaly_dictionary(conn)
+        dictionary = XYDataDictionary.__table__
+        for dict_type, dict_value, dict_label, sort_order in items:
+            await insert_defaults(conn, dictionary, {
+                "dict_type": dict_type, "dict_value": dict_value, "dict_label": dict_label,
+                "sort_order": sort_order, "enabled": True,
+            }, ("dict_type", "dict_value"))
+        await conn.execute(update(dictionary).where(
+            dictionary.c.dict_type == "email_trigger_operation",
+            dictionary.c.dict_value.in_(("notification_email", "auto_reply_notification")),
+            dictionary.c.enabled.is_(True),
+        ).values(enabled=False))
         logger.info(f"数据字典初始化完成，共 {len(items)} 项")
 
     async def rename_legacy_tables(self):
@@ -3981,6 +4019,19 @@ class DatabaseInitializer:
                 logger.warning(f"✗ xy_accounts uk_account_id 创建失败: {e}")
 
 
+    async def seed_default_admin(self, executor):
+        if (await executor.execute(select(User.id).where(User.username == "admin").limit(1))).scalar_one_or_none():
+            return False
+        password_file = os.getenv("XIAN_YU_INITIAL_ADMIN_PASSWORD_FILE")
+        password = Path(password_file).read_text(encoding="utf-8").strip() if password_file else "admin123"
+        if password_file and len(password) < 16:
+            raise ValueError("初始管理员密码文件必须包含至少 16 个字符")
+        await executor.execute(insert(User.__table__).values(
+            username="admin", email="admin@example.com", password_hash=get_password_hash(password),
+            status=UserStatus.ACTIVE, role=UserRole.ADMIN,
+        ))
+        return True
+
     async def create_default_admin(self):
         """初始化管理员，部署环境可以从挂载文件读取初始密码。"""
         logger.info("检查默认管理员用户...")
@@ -3988,32 +4039,11 @@ class DatabaseInitializer:
         
         try:
             async with async_session_maker() as session:
-                # 检查是否已存在admin用户
-                result = await session.execute(
-                    text("SELECT id FROM xy_users WHERE username = 'admin' LIMIT 1")
-                )
-                existing = result.fetchone()
-                
-                if existing:
+                if await self.seed_default_admin(session):
+                    await session.commit()
+                    logger.info("✓ 默认管理员用户创建成功")
+                else:
                     logger.info("✓ 管理员用户已存在，跳过创建")
-                    return
-                
-                password = Path(password_file).read_text(encoding="utf-8").strip() if password_file else "admin123"
-                if password_file and len(password) < 16:
-                    raise ValueError("初始管理员密码文件必须包含至少 16 个字符")
-                password_hash = get_password_hash(password)
-                
-                # 插入管理员用户
-                await session.execute(
-                    text("""
-                        INSERT INTO xy_users (username, email, password_hash, status, role, created_at, updated_at)
-                        VALUES ('admin', 'admin@example.com', :password_hash, 'ACTIVE', 'ADMIN', NOW(), NOW())
-                    """),
-                    {"password_hash": password_hash}
-                )
-                await session.commit()
-                
-                logger.info("✓ 默认管理员用户创建成功")
                 
         except IntegrityError:
             logger.info("✓ 管理员用户已存在，跳过创建")
@@ -4179,10 +4209,10 @@ class DatabaseInitializer:
         logger.info("初始化Redis平台日...")
         
         try:
-            from common.db.redis_client import get_redis_client
+            from common.db.redis_client import get_redis_client, redis_key
             
             redis_client = await get_redis_client()
-            platform_day_key = "platform:day"
+            platform_day_key = redis_key("platform:day")
             
             # 检查Redis中是否已存在平台日
             existing_day = await redis_client.get(platform_day_key)

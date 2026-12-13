@@ -70,11 +70,11 @@ class XYOrder(TimestampMixin, Base):
         Boolean, default=False, nullable=False, comment="同意后发货-买家是否已点击同意"
     )
     agree_deliver_agreed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), comment="同意后发货-买家点击同意时间"
+        DateTime(), comment="同意后发货-买家点击同意时间"
     )
     item_snapshot: Mapped[dict | None] = mapped_column(JSON, comment="商品快照")
     metadata_json: Mapped[dict | None] = mapped_column("metadata", JSON, comment="元数据")
     source: Mapped[str | None] = mapped_column(String(32), comment="数据来源：fetch_xianyu-获取闲鱼订单按钮")
-    placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="下单时间")
-    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="同步时间")
+    placed_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="下单时间")
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="同步时间")
 

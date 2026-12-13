@@ -50,8 +50,8 @@ def _patch_asyncmy_ping() -> None:
         pass
 
 
-# 在引擎创建前执行 patch
-_patch_asyncmy_ping()
+if settings.db_engine == "mysql":
+    _patch_asyncmy_ping()
 
 
 def _compile_sql_with_params(statement, parameters):
@@ -171,17 +171,32 @@ def _compile_sql_with_params(statement, parameters):
 #   降低对远程库的常驻连接数（上千账号大多时间空闲时尤其有用）；
 # - connect_args.connect_timeout：限制 TCP 建连耗时，远程库不可达时快速失败而不是无限阻塞，
 #   从而让连接尽快归还连接池，缓解 "QueuePool limit ... reached" 连接池打满问题。
-async_engine = create_async_engine(
-    settings.async_database_url,
-    echo=False,  # 关闭SQL输出
-    echo_pool=False,  # 不输出连接池日志
-    pool_pre_ping=settings.db_pool_pre_ping,
+def create_database_engine(*, pool_size: int, max_overflow: int, pool_use_lifo: bool = False):
+    connect_args = {"connect_timeout": settings.db_connect_timeout}
+    if settings.db_engine == "postgres":
+        # PgBouncer may assign each transaction to a different server session.
+        connect_args["prepare_threshold"] = None
+    engine = create_async_engine(
+        settings.async_database_url,
+        pool_pre_ping=settings.db_pool_pre_ping,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        pool_recycle=settings.db_pool_recycle,
+        pool_use_lifo=pool_use_lifo,
+        connect_args=connect_args,
+    )
+    if settings.db_engine == "postgres":
+        @event.listens_for(engine.sync_engine, "begin")
+        def _set_database_timezone(conn) -> None:
+            conn.exec_driver_sql("SET LOCAL TIME ZONE 'Asia/Shanghai'")
+    return engine
+
+
+async_engine = create_database_engine(
     pool_size=settings.db_pool_size,
     max_overflow=settings.db_max_overflow,
-    pool_timeout=settings.db_pool_timeout,
-    pool_recycle=settings.db_pool_recycle,
     pool_use_lifo=settings.db_pool_use_lifo,
-    connect_args={"connect_timeout": settings.db_connect_timeout},
 )
 
 

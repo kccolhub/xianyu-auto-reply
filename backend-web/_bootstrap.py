@@ -61,7 +61,6 @@ async def check_database_connection():
     如果连接失败，记录错误并退出服务
     """
     try:
-        from common.db.session import async_engine
         from sqlalchemy import text
         
         logger.info("正在检查数据库连接...")
@@ -72,7 +71,8 @@ async def check_database_connection():
     except Exception as e:
         logger.error(f"数据库连接失败: {str(e)}")
         logger.error("请检查数据库配置和网络连接")
-        logger.error(f"数据库地址: {settings.mysql_host}:{settings.mysql_port}/{settings.mysql_database}")
+        url = async_engine.url
+        logger.error(f"数据库地址: {url.host}:{url.port}/{url.database}")
         return False
 
 
@@ -82,7 +82,8 @@ async def lifespan(app: FastAPI):
     get_geetest_config()
     logger.info(f"{settings.project_name} 启动中...")
     logger.info(f"服务端口: {settings.service_port}")
-    logger.info(f"数据库: {settings.mysql_host}:{settings.mysql_port}/{settings.mysql_database}")
+    url = async_engine.url
+    logger.info(f"数据库: {url.host}:{url.port}/{url.database}")
     
     # 检查数据库连接
     if not await check_database_connection():

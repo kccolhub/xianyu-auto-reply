@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.service_status_service import health_url, probe_health
@@ -318,22 +319,24 @@ class GoofishCrawlManager:
         if not values:
             return 0
         
-        stmt = mysql_insert(GoofishCrawlItem).values(values)
-        stmt = stmt.on_duplicate_key_update(
-            title=stmt.inserted.title,
-            price=stmt.inserted.price,
-            area=stmt.inserted.area,
-            seller_name=stmt.inserted.seller_name,
-            item_url=stmt.inserted.item_url,
-            main_image=stmt.inserted.main_image,
-            publish_time=stmt.inserted.publish_time,
-            want_count=stmt.inserted.want_count,
-            view_count=func.coalesce(stmt.inserted.view_count, GoofishCrawlItem.view_count),
-            description=func.coalesce(stmt.inserted.description, GoofishCrawlItem.description),
-            detail_error=stmt.inserted.detail_error,
-            fetched_at=stmt.inserted.fetched_at,
-        )
-        await session.execute(stmt)
+        is_postgres = session.get_bind().dialect.name == "postgresql"
+        table = GoofishCrawlItem.__table__
+        stmt = postgres_insert(table) if is_postgres else mysql_insert(table).values(values)
+        incoming = stmt.excluded if is_postgres else stmt.inserted
+        updates = {
+            column: incoming[column] for column in (
+                "title", "price", "area", "seller_name", "item_url", "main_image",
+                "publish_time", "want_count", "detail_error", "fetched_at",
+            )
+        }
+        updates["view_count"] = func.coalesce(incoming.view_count, table.c.view_count)
+        updates["description"] = func.coalesce(incoming.description, table.c.description)
+        if is_postgres:
+            stmt = stmt.on_conflict_do_update(index_elements=["job_id", "item_id"], set_=updates)
+            # Separate executions allow the same item to occur twice in one fetch.
+            await session.execute(stmt, values)
+        else:
+            await session.execute(stmt.on_duplicate_key_update(**updates))
         return len(values)
     
     def get_running_tasks(self) -> list[int]:

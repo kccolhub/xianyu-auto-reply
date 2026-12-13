@@ -31,7 +31,7 @@ from app.services.pickup_source_binding import (
     lock_pickup_dock_chain,
     read_pickup_dock_parent,
 )
-from common.db.redis_client import get_redis_client, DistributedLock
+from common.db.redis_client import get_redis_client, DistributedLock, redis_key
 from common.db.retry import is_db_lock_contention_error
 from common.models.agent_order import AGENT_PICKUP_ORDER_PREFIX, AgentOrder
 from common.models.card import Card
@@ -314,7 +314,7 @@ class PickupService:
         """
         try:
             client = await get_redis_client()
-            key = f"{PICKUP_RATE_PREFIX}{user_id}:{dock_record_id}"
+            key = redis_key(f"{PICKUP_RATE_PREFIX}{user_id}:{dock_record_id}")
             # 仅当 key 不存在时设置，并附带过期时间
             ok = await client.set(key, "1", nx=True, ex=PICKUP_RATE_LIMIT_SECONDS)
             return bool(ok)

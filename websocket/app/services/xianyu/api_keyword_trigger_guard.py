@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from loguru import logger
 
-from common.db.redis_client import DistributedLock, get_redis_client
+from common.db.redis_client import DistributedLock, get_redis_client, redis_key
 from common.services.api_keyword_trigger import check_api_keyword_trigger
 from common.utils.time_utils import get_beijing_now_naive
 
@@ -46,7 +46,7 @@ class ApiKeywordTriggerGuard:
         scope = [self.config["owner_id"], self.service.cookie_id, self.buyer_id, self.item_id]
         key = hashlib.sha256(json.dumps(scope, ensure_ascii=False).encode("utf-8")).hexdigest()
         self.lock = DistributedLock(f"api_keyword_trigger:{key}", expire=120)
-        self.pending_log_key = f"api_keyword_pending_log:{key}"
+        self.pending_log_key = redis_key(f"api_keyword_pending_log:{key}")
         try:
             acquired = await self.lock.acquire(blocking=True, timeout=5)
         except Exception as exc:

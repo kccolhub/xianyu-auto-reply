@@ -6,7 +6,7 @@ import json
 import uuid
 from dataclasses import dataclass
 
-from common.db.redis_client import get_redis_client
+from common.db.redis_client import get_redis_client, redis_key
 from common.services.redis_rate_limit_service import check_sliding_window_limit
 
 REGISTRATION_WINDOW_SECONDS = 24 * 60 * 60
@@ -101,7 +101,7 @@ def _identity_key(namespace: str, identity: str) -> str:
     digest = hashlib.sha256(
         identity.strip().casefold().encode('utf-8', errors='surrogatepass')
     ).hexdigest()
-    return f"rate:auth:{namespace}:{digest}"
+    return redis_key(f"rate:auth:{namespace}:{digest}")
 
 
 def _login_identity_keys(account: str | None, email: str | None = None) -> list[str]:

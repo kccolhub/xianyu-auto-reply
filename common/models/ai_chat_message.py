@@ -34,7 +34,7 @@ class AIChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False, comment="消息内容")
     intent: Mapped[str | None] = mapped_column(String(20), comment="意图(price/tech/default)")  # price / tech / default
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(),
         server_default=func.now(),
         nullable=False,
         comment="创建时间",

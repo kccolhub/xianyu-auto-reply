@@ -32,7 +32,7 @@ class FYProductRule(TimestampMixin, Base):
     daily_count: Mapped[int] = mapped_column(Integer, default=10, server_default="10", comment="每天选品条数")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", comment="是否启用")
     remark: Mapped[str | None] = mapped_column(String(255), comment="备注")
-    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后执行时间")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后执行时间")
     last_run_date: Mapped[date | None] = mapped_column(Date, comment="最后执行日期（用于判断今天是否已完成）")
     today_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", comment="今天已选品数量")
     total_selected_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", comment="累计选品数量")

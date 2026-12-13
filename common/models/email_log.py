@@ -46,7 +46,7 @@ class XYEmailLog(Base):
     client_ip: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="客户端IP")
     result_message: Mapped[str | None] = mapped_column(Text, nullable=True, comment="结果说明（成功结果或失败原因）")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), comment="发生时间"
+        DateTime(), nullable=False, server_default=func.now(), comment="发生时间"
     )
 
 

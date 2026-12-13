@@ -26,4 +26,4 @@ class SharedScanSession(TimestampMixin, Base):
     owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True, comment="创建者用户ID")
     owner_username: Mapped[str] = mapped_column(String(120), nullable=False, comment="创建者用户名")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active", comment="会话状态：active/closed")
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="过期时间（默认72小时）")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(), nullable=False, comment="过期时间（默认72小时）")

@@ -64,7 +64,7 @@ class XYAccountLoginLog(Base):
     # 整个登录流程耗时（毫秒），从函数进入到返回为止
     duration_ms: Mapped[int | None] = mapped_column(Integer, comment="整个登录流程耗时（毫秒）")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(),
         server_default=func.now(),
         comment="创建时间",
     )

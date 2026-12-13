@@ -28,7 +28,7 @@ from app.services.account_service import AccountService
 from app.services.chat_new import get_im_session_manager
 from app.services.chat_new.avatar_service import get_owner_user_info, get_user_info, AVATAR_CACHE_PREFIX, AVATAR_CACHE_TTL
 from app.services.chat_new.official_blacklist_service import official_blacklist_request
-from common.db.redis_client import get_redis_client
+from common.db.redis_client import get_redis_client, redis_key
 from common.models import User, XYAccount
 from common.schemas.common import ApiResponse
 from common.utils.auth_scope import is_admin_user
@@ -299,7 +299,7 @@ async def get_conversations(
             redis_client = await get_redis_client()
             read_pipe = redis_client.pipeline()
             for c in conversations:
-                read_pipe.get(f"{AVATAR_CACHE_PREFIX}{c['cid']}")
+                read_pipe.get(redis_key(f"{AVATAR_CACHE_PREFIX}{c['cid']}"))
             results = await read_pipe.execute()
 
             write_pipe = redis_client.pipeline()
@@ -329,7 +329,7 @@ async def get_conversations(
                     if not cached_nick or ("***" in cached_nick and "***" not in conv_nick):
                         new_cache = {"avatar": cached_avatar, "nick": conv_nick}
                         write_pipe.set(
-                            f"{AVATAR_CACHE_PREFIX}{c['cid']}",
+                            redis_key(f"{AVATAR_CACHE_PREFIX}{c['cid']}"),
                             json.dumps(new_cache, ensure_ascii=False),
                             ex=AVATAR_CACHE_TTL,
                         )

@@ -14,7 +14,7 @@ from loguru import logger
 from sqlalchemy import text
 
 from common.db.session import async_session_maker
-from common.db.redis_client import get_redis_client
+from common.db.redis_client import get_redis_client, redis_key
 from common.utils.time_utils import get_beijing_now_naive
 
 
@@ -79,7 +79,7 @@ class DaySwitchTaskService:
         """
         try:
             redis_client = await get_redis_client()
-            platform_day = await redis_client.get(self.PLATFORM_DAY_KEY)
+            platform_day = await redis_client.get(redis_key(self.PLATFORM_DAY_KEY))
             return platform_day
         except Exception as e:
             logger.error(f"【{self.task_name}】从Redis获取平台日失败: {e}")
@@ -97,7 +97,7 @@ class DaySwitchTaskService:
         """
         try:
             redis_client = await get_redis_client()
-            await redis_client.set(self.PLATFORM_DAY_KEY, new_day)
+            await redis_client.set(redis_key(self.PLATFORM_DAY_KEY), new_day)
             logger.debug(f"【{self.task_name}】Redis平台日已更新: {new_day}")
             return True
         except Exception as e:

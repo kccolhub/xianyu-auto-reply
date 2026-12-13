@@ -29,6 +29,11 @@ redis_pool: Optional[HealthyRedisConnectionPool] = None
 redis_client: Optional[redis.Redis] = None
 _redis_init_lock = asyncio.Lock()
 
+def redis_key(key: str) -> str:
+    """Prefix application keys with the namespace granted by the Redis ACL."""
+    prefix = settings.redis_key_prefix or (f"{settings.redis_username}:" if settings.redis_username else "")
+    return f"{prefix}{key}"
+
 
 def _create_redis_pool() -> HealthyRedisConnectionPool:
     """
@@ -200,7 +205,7 @@ class DistributedLock:
             expire: 锁过期时间（秒），默认60秒
         """
         self.lock_name = lock_name
-        self.lock_key = f"{self.LOCK_PREFIX}{lock_name}"
+        self.lock_key = redis_key(f"{self.LOCK_PREFIX}{lock_name}")
         self.expire = expire
         self.lock_value = str(uuid.uuid4())  # 唯一标识，用于安全释放
         self._locked = False

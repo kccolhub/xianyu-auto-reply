@@ -34,10 +34,10 @@ class XYDataDictionary(Base):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="排序序号")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, comment="是否启用：1-启用，0-禁用")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now(), comment="创建时间"
+        DateTime(), nullable=False, server_default=func.now(), comment="创建时间"
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(),
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),

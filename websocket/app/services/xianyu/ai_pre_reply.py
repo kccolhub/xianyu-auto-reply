@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from loguru import logger
 
-from common.db.redis_client import get_redis_client
+from common.db.redis_client import get_redis_client, redis_key
 from common.utils.xianyu_message_parser import extract_send_rejection, extract_sent_message_id
 from common.utils.xianyu_official_accounts import normalize_goofish_user_id
 
@@ -126,7 +126,7 @@ async def send_ai_pre_reply(
         return
 
     scope = json.dumps([str(instance.cookie_id), buyer_id, str(item_id or "").strip()], ensure_ascii=False)
-    key = f"ai_pre_reply:cooldown:{sha256(scope.encode('utf-8')).hexdigest()}"
+    key = redis_key(f"ai_pre_reply:cooldown:{sha256(scope.encode('utf-8')).hexdigest()}")
     try:
         async with asyncio.timeout(REDIS_TIMEOUT_SECONDS):
             redis = await get_redis_client()

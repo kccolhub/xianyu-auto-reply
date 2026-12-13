@@ -30,4 +30,4 @@ class UserPublishAddress(TimestampMixin, Base):
     address: Mapped[str] = mapped_column(String(200), nullable=False, comment="地址文本（去重键）")
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0", comment="是否已删除（软删除）")
     use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="使用次数")
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后使用时间")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后使用时间")

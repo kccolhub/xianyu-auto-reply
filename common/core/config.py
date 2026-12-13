@@ -11,10 +11,12 @@ from __future__ import annotations
 
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, ip_network
-from urllib.parse import quote_plus
+from typing import Literal
+from urllib.parse import quote, quote_plus
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 @lru_cache(maxsize=32)
@@ -70,6 +72,13 @@ class BaseConfig(BaseSettings):
     sql_echo: bool = Field(default=True)
 
     # 数据库配置
+    db_engine: Literal["mysql", "postgres"] = "mysql"
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = ""
+    db_user: str = ""
+    db_password: str = Field(default="", repr=False)
+    db_ssl_mode: str = "prefer"
     mysql_host: str = Field(default="localhost")
     mysql_port: int = Field(default=3306)
     mysql_user: str = Field(default="root")
@@ -81,7 +90,7 @@ class BaseConfig(BaseSettings):
     # 数据库连接池配置（账号数量较大时可通过环境变量调优）
     # MySQL max_connections 必须大于所有服务进程的连接峰值总和并预留管理连接。
     # 主服务默认峰值合计 2640；启用推广服务后为 3460，部署默认上限为 4000。
-    db_pool_size: int = Field(default=800, ge=600)   # 连接池容量，连接按需建立
+    db_pool_size: int = Field(default=800, ge=1)   # 连接池容量，连接按需建立
     db_max_overflow: int = Field(default=70)         # 允许的溢出连接数（峰值 = pool_size + max_overflow）
     db_pool_timeout: int = Field(default=30)         # 从连接池获取连接的最长等待秒数
     db_pool_recycle: int = Field(default=1800)       # 连接回收时间（秒），防止 MySQL 主动断开陈旧连接
@@ -92,9 +101,11 @@ class BaseConfig(BaseSettings):
     # Redis配置（敏感信息请通过环境变量或.env文件配置）
     redis_host: str = Field(default="localhost")
     redis_port: int = Field(default=6379)
+    redis_username: str = ""
     redis_password: str = Field(default="", repr=False)
+    redis_key_prefix: str = ""
     redis_db: int = Field(default=0)
-    redis_pool_size: int = Field(default=800, alias="REDIS_POOL_SIZE", ge=600)
+    redis_pool_size: int = Field(default=800, alias="REDIS_POOL_SIZE", ge=1)
     redis_socket_timeout: float = Field(
         default=5.0, alias="REDIS_SOCKET_TIMEOUT", gt=0
     )
@@ -165,6 +176,8 @@ class BaseConfig(BaseSettings):
     @property
     def database_url(self) -> str:
         """同步数据库连接URL"""
+        if self.db_engine == "postgres":
+            return self.postgres_url
         password = quote_plus(self.mysql_password)
         host = f"[{self.mysql_host}]" if ":" in self.mysql_host else self.mysql_host
         return f"{self.sync_driver}://{self.mysql_user}:{password}@{host}:{self.mysql_port}/{self.mysql_database}"
@@ -172,16 +185,33 @@ class BaseConfig(BaseSettings):
     @property
     def async_database_url(self) -> str:
         """异步数据库连接URL"""
+        if self.db_engine == "postgres":
+            return self.postgres_url
         password = quote_plus(self.mysql_password)
         host = f"[{self.mysql_host}]" if ":" in self.mysql_host else self.mysql_host
         return f"{self.async_driver}://{self.mysql_user}:{password}@{host}:{self.mysql_port}/{self.mysql_database}"
 
     @property
+    def postgres_url(self) -> str:
+        if not self.db_name or not self.db_user:
+            raise ValueError("PostgreSQL requires DB_NAME and DB_USER")
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.db_user,
+            password=self.db_password,
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+            query={"sslmode": self.db_ssl_mode},
+        ).render_as_string(hide_password=False)
+
+    @property
     def redis_url(self) -> str:
         """Redis连接URL"""
-        password = quote_plus(self.redis_password)
+        username = quote(self.redis_username, safe="")
+        password = quote(self.redis_password, safe="")
         host = f"[{self.redis_host}]" if ":" in self.redis_host else self.redis_host
-        return f"redis://:{password}@{host}:{self.redis_port}/{self.redis_db}"
+        return f"redis://{username}:{password}@{host}:{self.redis_port}/{self.redis_db}"
 
 
 @lru_cache

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from loguru import logger
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.schema import CreateColumn, CreateIndex
 
@@ -26,23 +26,22 @@ async def ensure_api_keyword_schema(conn: AsyncConnection) -> None:
     """
     table = XYApiKeywordRule.__table__
     await conn.run_sync(lambda sync_conn: table.create(sync_conn, checkfirst=True))
-    columns = set((await conn.execute(text(
-        "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
-        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name"
-    ), {"table_name": table.name})).scalars())
+    columns = {column["name"] for column in await conn.run_sync(
+        lambda sync: inspect(sync).get_columns(table.name)
+    )}
+    quoted_table = conn.dialect.identifier_preparer.quote(table.name)
     for column in table.columns:
         if column.name not in columns:
             # 标识符和DDL来自固定ORM定义，业务输入不参与构建SQL。
             definition = str(CreateColumn(column).compile(dialect=conn.dialect))
             if column.primary_key:
                 definition += " PRIMARY KEY"
-            await conn.execute(text(f"ALTER TABLE `{table.name}` ADD COLUMN {definition}"))
+            await conn.execute(text(f"ALTER TABLE {quoted_table} ADD COLUMN {definition}"))
             logger.info("API关键词字段已补齐: {}.{}", table.name, column.name)
 
-    indexes = set((await conn.execute(text(
-        "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS "
-        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name"
-    ), {"table_name": table.name})).scalars())
+    indexes = {index["name"] for index in await conn.run_sync(
+        lambda sync: inspect(sync).get_indexes(table.name)
+    )}
     for index in table.indexes:
         if index.name not in indexes:
             await conn.execute(CreateIndex(index))

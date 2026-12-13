@@ -74,7 +74,7 @@ class FYMaterial(TimestampMixin, Base):
         comment="发布状态",
     )
     published: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", comment="是否已发布到闲鱼")
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="发布时间")
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="发布时间")
     published_item_id: Mapped[str | None] = mapped_column(String(64), comment="发布后闲鱼商品ID")
     publish_random_str: Mapped[str | None] = mapped_column(String(32), comment="发布随机字符")
 

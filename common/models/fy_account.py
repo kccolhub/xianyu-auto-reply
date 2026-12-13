@@ -51,7 +51,7 @@ class FYAccount(TimestampMixin, Base):
     adzone_id: Mapped[str | None] = mapped_column(String(80), comment="淘宝推广位ID")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", comment="是否启用")
     remark: Mapped[str | None] = mapped_column(String(255), comment="备注")
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后登录时间")
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后登录时间")
     disable_reason: Mapped[str | None] = mapped_column(String(255), comment="禁用原因")
 
     # 关系定义 - 无外键约束，通过代码控制数据一致性

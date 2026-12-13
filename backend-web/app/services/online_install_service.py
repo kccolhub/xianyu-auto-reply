@@ -15,14 +15,14 @@ from uuid import UUID
 from app.core.config import get_settings
 from app.schemas.online_install import OnlineInstallRequest
 from app.services.online_install_ssh import OnlineInstallError, run_install_script
-from common.db.redis_client import DistributedLock, get_redis_client
+from common.db.redis_client import DistributedLock, get_redis_client, redis_key
 from common.utils.time_utils import BEIJING_TZ, get_beijing_now
 
 
 def _task_key(scope_id: str, task_id: UUID) -> str:
     """按授权范围和随机任务标识生成隔离缓存键，返回 Redis 任务前缀。"""
     scope_hash = hashlib.sha256(scope_id.encode()).hexdigest()
-    return f"online_install:task:{scope_hash}:{task_id}"
+    return redis_key(f"online_install:task:{scope_hash}:{task_id}")
 
 
 def _request_signature(request: OnlineInstallRequest) -> str:

@@ -34,6 +34,6 @@ class PublishAddress(TimestampMixin, Base):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100, server_default="100", comment="排序值")
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1", comment="是否启用")
     use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="使用次数")
-    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), comment="最后使用时间")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(), comment="最后使用时间")
     created_by: Mapped[int | None] = mapped_column(BigInteger, comment="创建人用户ID")
     remark: Mapped[str | None] = mapped_column(String(500), comment="备注")
