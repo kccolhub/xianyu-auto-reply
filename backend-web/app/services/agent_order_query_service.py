@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from common.db.binary_text import BinaryText
 from common.db.retry import with_db_retry
 from common.db.session_recovery import rollback_session
 from common.models.agent_order import AGENT_PICKUP_ORDER_PREFIX, AgentOrder
@@ -125,7 +126,7 @@ class AgentOrderQueryService:
             # 等值条件可用于订单号索引；额外按 UTF-8 字节比较，避免排序规则混淆大小写等字符。
             conditions.extend((
                 AgentOrder.order_no == normalized,
-                func.hex(AgentOrder.order_no) == normalized.encode("utf-8").hex().upper(),
+                BinaryText(AgentOrder.order_no) == normalized.encode("utf-8"),
             ))
 
         offset = (page - 1) * page_size

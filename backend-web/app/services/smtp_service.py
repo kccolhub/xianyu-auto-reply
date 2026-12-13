@@ -17,16 +17,17 @@ from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
 
 from loguru import logger
-from sqlalchemy import text
+from sqlalchemy import select
 
 from common.db.session import async_session_maker
+from common.models.system_setting import SystemSetting
 
 
 async def get_smtp_settings() -> dict:
     """从统一会话工厂读取 SMTP 配置，无参数，返回配置键值字典。"""
     async with async_session_maker() as session:
         result = await session.execute(
-            text("SELECT `key`, value FROM xy_system_settings WHERE `key` LIKE 'smtp_%'")
+            select(SystemSetting.key, SystemSetting.value).where(SystemSetting.key.like("smtp_%"))
         )
         rows = result.fetchall()
         

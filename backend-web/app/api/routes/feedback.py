@@ -43,7 +43,7 @@ async def get_feedback_stats(
     total = (await db.execute(total_query)).scalar() or 0
     
     # 已解决数
-    resolved_query = select(func.count(Feedback.id)).where(*scope_filter, Feedback.is_resolved == 1)
+    resolved_query = select(func.count(Feedback.id)).where(*scope_filter, Feedback.is_resolved.is_(True))
     resolved = (await db.execute(resolved_query)).scalar() or 0
     
     # 待解决数

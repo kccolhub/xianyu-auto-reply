@@ -193,7 +193,7 @@ class DmSendTaskService:
                 )
                 .where(
                     and_(
-                        ListingMonitorItem.is_dm_sent == 0,
+                        ListingMonitorItem.is_dm_sent.is_(False),
                         # 下单成功之后才发送私信（仅 success，排除失败/重复/无账号等非成功状态）
                         ListingMonitorItem.order_status == "success",
                         # 处理"下单成功时间"为今天和昨天的数据（ordered_at 仅在下单成功时写入北京时间）
@@ -232,7 +232,7 @@ class DmSendTaskService:
                     ).where(
                         ListingMonitorTask.id == task_id,
                         not_deleted(ListingMonitorTask),
-                        ListingMonitorTask.is_enabled == 1,
+                        ListingMonitorTask.is_enabled.is_(True),
                     )
                 )
             ).first()

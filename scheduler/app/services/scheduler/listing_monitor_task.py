@@ -181,7 +181,7 @@ class ListingMonitorTaskService:
                         select(ListingMonitorTask).where(
                             ListingMonitorTask.id == task_id,
                             not_deleted(ListingMonitorTask),
-                            ListingMonitorTask.is_enabled == 1,
+                            ListingMonitorTask.is_enabled.is_(True),
                         )
                     )
                 ).scalar_one_or_none()
@@ -211,7 +211,7 @@ class ListingMonitorTaskService:
         async with async_session_maker() as session:
             stmt = select(ListingMonitorTask).where(
                 not_deleted(ListingMonitorTask),
-                ListingMonitorTask.is_enabled == 1,
+                ListingMonitorTask.is_enabled.is_(True),
             )
             result = await session.execute(stmt)
             return list(result.scalars().all())

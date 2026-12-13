@@ -1,8 +1,9 @@
 """异常用户只读查询：同一 SQL 快照读取资金记录和提货订单保存的上级链。"""
 from __future__ import annotations
 
-from sqlalchemy import and_, case, desc, false, func, literal, null, select, union_all
+from sqlalchemy import and_, case, cast, desc, false, func, literal, null, select, union_all
 
+from common.db.binary_text import BinaryText
 from common.models.agent_order import AGENT_PICKUP_ORDER_PREFIX, AgentOrder
 from common.models.fund_flow import FundFlow
 from common.models.user import User
@@ -11,11 +12,11 @@ from common.services.settlement_service import BALANCE_KEY
 
 
 def pickup_order_condition():
-    """返回提货链接订单条件，按原始前缀大小写匹配，兼容 MySQL 5.7/8.0。"""
+    """返回提货链接订单条件，按原始前缀大小写匹配。"""
     prefix = AGENT_PICKUP_ORDER_PREFIX
     return and_(
         AgentOrder.order_no.like(f"{prefix}%"),
-        func.hex(func.substr(AgentOrder.order_no, 1, len(prefix))) == prefix.encode("ascii").hex().upper(),
+        BinaryText(func.substr(AgentOrder.order_no, 1, len(prefix))) == prefix.encode("ascii"),
     )
 
 
@@ -60,7 +61,9 @@ def user_anomaly_snapshot(check_pickup: bool, check_upstream: bool):
     # 一级提货的直接上级就是货主；二级提货的货主才是上上级，不从当前对接关系猜历史链。
     relationship_rows = select(
         AgentOrder.user_id.label("user_id"), null().label("username"), null().label("email"),
-        null().label("setting_id"), null().label("balance"), null().label("flow_id"),
+        # PostgreSQL resolves untyped NULL in SELECT DISTINCT to text before UNION type checking.
+        cast(null(), UserSetting.id.type).label("setting_id"), null().label("balance"),
+        cast(null(), FundFlow.id.type).label("flow_id"),
         null().label("flow_type"), null().label("amount"), false().label("has_pickup_order"),
         literal(1).label("row_kind"), AgentOrder.upstream_user_id,
         case((AgentOrder.dock_level == 2, AgentOrder.owner_user_id), else_=null()).label("grandparent_user_id"),

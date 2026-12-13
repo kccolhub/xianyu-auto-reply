@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, cast, func, literal, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from common.models.xy_order import XYOrder
@@ -45,14 +46,17 @@ def has_incomplete_delivery(order_or_metadata: Any) -> bool:
     ))
 
 
-def completed_delivery_condition():
+def completed_delivery_condition(*, dialect_name: str = "mysql"):
     """生成与 Python 判断一致的 SQL 条件，兼容未写新快照的历史订单。"""
     result = XYOrder.metadata_json[DELIVERY_RESULT_KEY]
     conditions = []
     for key in ("delivery_incomplete", "delivery_configuration_changed", "agent_settlement_failed"):
         flag = result[key]
-        # MySQL 的布尔转换会接受数字 1；类型校验与 Python 的 is True 保持一致。
-        is_interrupted = and_(func.json_type(flag) == "BOOLEAN", flag.as_boolean().is_(True))
+        # 只认 JSON 布尔值 true，兼容数字、字符串和缺少结果快照的旧订单。
+        if dialect_name == "postgresql":
+            is_interrupted = cast(flag, JSONB) == literal(True, type_=JSONB)
+        else:
+            is_interrupted = and_(func.json_type(flag) == "BOOLEAN", flag.as_boolean().is_(True))
         conditions.append(func.coalesce(is_interrupted, False).is_(False))
     settlement_status = XYOrder.metadata_json[SETTLEMENT_RESULT_KEY]["status"].as_string()
     conditions.append(func.coalesce(settlement_status.in_(["pending", "failed"]), False).is_(False))

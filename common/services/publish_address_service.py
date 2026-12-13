@@ -164,7 +164,7 @@ class PublishAddressService:
 
         stmt = select(PublishAddress).where(
             PublishAddress.id.in_(normalized_ids),
-            PublishAddress.is_enabled == 1,
+            PublishAddress.is_enabled.is_(True),
         )
         addresses = (await self.session.execute(stmt)).scalars().all()
         for address in addresses:
@@ -194,7 +194,7 @@ class PublishAddressService:
     async def _list_enabled_addresses(self, account_id: str | None) -> List[PublishAddress]:
         stmt = (
             select(PublishAddress)
-            .where(PublishAddress.is_enabled == 1)
+            .where(PublishAddress.is_enabled.is_(True))
             .order_by(desc(PublishAddress.updated_at), desc(PublishAddress.id))
         )
         return (await self.session.execute(stmt)).scalars().all()

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import LargeBinary, cast, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -109,7 +109,7 @@ def _item_page_statement(conditions: list, offset: int, limit: int):
         .subquery("page_items")
     )
     return (
-        select(item, ListingMonitorTask.keyword, func.length(cast(item.detail_json, LargeBinary)) > 0)
+        select(item, ListingMonitorTask.keyword, func.length(item.detail_json) > 0)
         .options(defer(item.raw_json, raiseload=True), defer(item.detail_json, raiseload=True))
         .join(page_ids, page_ids.c.id == item.id)
         .outerjoin(ListingMonitorTask, ListingMonitorTask.id == item.monitor_task_id)
@@ -165,7 +165,7 @@ class ListingMonitorItemQueryService:
         # 状态语义与列表展示保持一致：
         #   not_sent-未私信 / waiting-等待重试 / pending-已发待确认 / success-私信成功 / failed-私信失败
         if dm_state == "not_sent":
-            conditions.append(ListingMonitorItem.is_dm_sent == 0)
+            conditions.append(ListingMonitorItem.is_dm_sent.is_(False))
             conditions.append(
                 or_(
                     ListingMonitorItem.dm_status.is_(None),
@@ -174,14 +174,14 @@ class ListingMonitorItemQueryService:
             )
         elif dm_state == "waiting":
             # 等待重试：下单账号暂时不可用，已记录原因、未私信、下轮继续重试
-            conditions.append(ListingMonitorItem.is_dm_sent == 0)
+            conditions.append(ListingMonitorItem.is_dm_sent.is_(False))
             conditions.append(ListingMonitorItem.dm_status == "waiting")
         elif dm_state == "success":
             conditions.append(ListingMonitorItem.dm_status == "success")
         elif dm_state == "failed":
             conditions.append(ListingMonitorItem.dm_status == "failed")
         elif dm_state == "pending":
-            conditions.append(ListingMonitorItem.is_dm_sent == 1)
+            conditions.append(ListingMonitorItem.is_dm_sent.is_(True))
             conditions.append(
                 or_(
                     ListingMonitorItem.dm_status.is_(None),
@@ -194,7 +194,7 @@ class ListingMonitorItemQueryService:
         # 状态语义与列表展示保持一致：
         #   not_ordered-未下单 / ordered-已下单 / failed-下单失败 / no_account-无可用账号 / duplicate-重复跳过
         if order_state == "ordered":
-            conditions.append(ListingMonitorItem.is_ordered == 1)
+            conditions.append(ListingMonitorItem.is_ordered.is_(True))
             # 排除"重复跳过"：其同样标记 is_ordered=True，但展示为"重复跳过"而非"已下单"，
             # 故"已下单"筛选需排除 duplicate，与列表徽标语义保持一致
             conditions.append(
@@ -206,13 +206,13 @@ class ListingMonitorItemQueryService:
         elif order_state == "duplicate":
             conditions.append(ListingMonitorItem.order_status == "duplicate")
         elif order_state == "no_account":
-            conditions.append(ListingMonitorItem.is_ordered == 0)
+            conditions.append(ListingMonitorItem.is_ordered.is_(False))
             conditions.append(ListingMonitorItem.order_status == "no_account")
         elif order_state == "failed":
-            conditions.append(ListingMonitorItem.is_ordered == 0)
+            conditions.append(ListingMonitorItem.is_ordered.is_(False))
             conditions.append(ListingMonitorItem.order_status == "failed")
         elif order_state == "not_ordered":
-            conditions.append(ListingMonitorItem.is_ordered == 0)
+            conditions.append(ListingMonitorItem.is_ordered.is_(False))
             conditions.append(
                 or_(
                     ListingMonitorItem.order_status.is_(None),

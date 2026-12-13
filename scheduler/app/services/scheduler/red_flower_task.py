@@ -163,7 +163,7 @@ class RedFlowerTask:
         """
         stmt = select(XYAccount).where(
             XYAccount.status == "active",
-            XYAccount.auto_red_flower == 1,
+            XYAccount.auto_red_flower.is_(True),
         )
         result = await session.execute(stmt)
         return list(result.scalars().all())

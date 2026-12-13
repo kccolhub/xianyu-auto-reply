@@ -47,7 +47,7 @@ class ApiKeywordService:
         try:
             rows = (await self.session.execute(select(XYDataDictionary).where(
                 XYDataDictionary.dict_type.in_((HTTP_METHOD_DICTIONARY, PARAMETER_DICTIONARY)),
-                XYDataDictionary.enabled == 1,
+                XYDataDictionary.enabled.is_(True),
             ).order_by(XYDataDictionary.sort_order, XYDataDictionary.id))).scalars().all()
             methods = [
                 {"value": row.dict_value, "label": row.dict_label}

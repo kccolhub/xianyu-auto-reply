@@ -55,7 +55,7 @@ async def load_authorized_delivery_card(
         raise CardAccessError("卡券关联来源已变更，已停止发货，请重新检查配置")
     await require_delivery_dock_codes(session, user_id, binding, item_id=item_id)
     card_stmt = select(Card).where(
-        Card.id == card_id, not_deleted(Card), Card.enabled == 1,
+        Card.id == card_id, not_deleted(Card), Card.enabled.is_(True),
     ).execution_options(populate_existing=True)
     if source in ("dock_l1", "dock_l2"):
         # 前面的授权查询已锁住卡券；继续用当前读，不能从事务快照把活库存覆盖回旧值。

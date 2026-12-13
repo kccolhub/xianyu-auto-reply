@@ -25,7 +25,7 @@ class AutoRelistDiscoveryMixin:
             rules = (
                 await session.execute(
                     select(AutoRelistRule).where(
-                        AutoRelistRule.enabled == 1,
+                        AutoRelistRule.enabled.is_(True),
                         AutoRelistRule.status.notin_(["error", "paused"]),
                     )
                 )
@@ -60,7 +60,7 @@ class AutoRelistDiscoveryMixin:
                     XYOrder.owner_id == rule.user_id,
                     XYOrder.account_id == rule.account_id,
                     XYOrder.item_id == rule.current_item_id,
-                    completed_delivery_condition(),
+                    completed_delivery_condition(dialect_name=session.get_bind().dialect.name),
                     or_(
                         and_(
                             XYOrder.status.in_(["shipped", "completed"]),
@@ -70,7 +70,7 @@ class AutoRelistDiscoveryMixin:
                             ~XYOrder.delivery_content.regexp_match(r"^[[:space:]]*$"),
                         ),
                         and_(
-                            XYOrder.card_only_delivered == 1,
+                            XYOrder.card_only_delivered.is_(True),
                             XYOrder.delivery_method.in_(["auto", "scheduled"]),
                             XYOrder.delivery_content.is_not(None),
                             XYOrder.delivery_content != "",
@@ -176,7 +176,7 @@ class AutoRelistDiscoveryMixin:
                     .where(
                         AutoRelistRule.id == event.rule_id,
                         AutoRelistRule.user_id == event.user_id,
-                        AutoRelistRule.enabled == 1,
+                        AutoRelistRule.enabled.is_(True),
                     )
                     .values(
                         status="retrying",

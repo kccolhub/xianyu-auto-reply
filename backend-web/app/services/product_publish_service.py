@@ -299,7 +299,7 @@ class ProductMaterialService:
             select(XYDataDictionary.dict_value, XYDataDictionary.dict_label)
             .where(
                 XYDataDictionary.dict_type == MATERIAL_PRICE_MODE_DICTIONARY,
-                XYDataDictionary.enabled == 1,
+                XYDataDictionary.enabled.is_(True),
             )
             .order_by(XYDataDictionary.sort_order.asc(), XYDataDictionary.id.asc())
         )

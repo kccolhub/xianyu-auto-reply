@@ -116,9 +116,9 @@ class DaySwitchTaskService:
                 # 更新所有商品的is_polished为False
                 result = await session.execute(
                     text("""
-                        UPDATE xy_catalog_items 
-                        SET is_polished = 0 
-                        WHERE is_polished = 1
+                        UPDATE xy_catalog_items
+                        SET is_polished = FALSE
+                        WHERE is_polished = TRUE
                     """)
                 )
                 await session.commit()

@@ -159,7 +159,7 @@ class AdminUserQueryService:
             XYDataDictionary.dict_label, XYDataDictionary.enabled,
         ).where(or_(
             and_(XYDataDictionary.dict_type == USER_ROLE_DICTIONARY,
-                 XYDataDictionary.enabled == 1,
+                 XYDataDictionary.enabled.is_(True),
                  XYDataDictionary.dict_value.in_([item.value for item in UserRole])),
             and_(XYDataDictionary.dict_type == USER_STATUS_DICTIONARY,
                  XYDataDictionary.dict_value.in_([item.value for item in UserStatus])),

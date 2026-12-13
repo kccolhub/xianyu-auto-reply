@@ -39,6 +39,6 @@ class AutoRelistEvent(Base):
     publish_state: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")
     publish_item_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    result_unknown: Mapped[bool] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    result_unknown: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now(), onupdate=func.now())

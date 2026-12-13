@@ -467,7 +467,7 @@ class ListingMonitorService(ListingMonitorItemQueryService):
             await self.session.execute(
                 select(func.count())
                 .select_from(ListingMonitorTask)
-                .where(*task_cond, ListingMonitorTask.is_enabled == 1)
+                .where(*task_cond, ListingMonitorTask.is_enabled.is_(True))
             )
         ).scalar() or 0
 

@@ -419,7 +419,7 @@ class AutoRelistTask(AutoRelistLifecycleMixin, AutoRelistDiscoveryMixin):
                         AutoRelistRule.id == rule.id,
                         AutoRelistRule.user_id == event.user_id,
                         AutoRelistRule.current_item_id == event.old_item_id,
-                        AutoRelistRule.enabled == 1,
+                        AutoRelistRule.enabled.is_(True),
                     )
                     .values(
                         status="error",

@@ -4,8 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import LargeBinary, cast, func, or_, select
+from sqlalchemy import func, or_, select
 
+from common.db.binary_text import BinaryText
 from common.db.retry import with_db_retry
 from common.db.session import async_session_maker
 from common.models.auto_reply_message_log import XYAutoReplyMessageLog
@@ -47,9 +48,9 @@ async def check_api_keyword_trigger(
     async with async_session_maker() as session:
         try:
             if config.get("skip_same_message"):
-                # 二进制比较保留大小写、尾部空格和完整内容，避免MySQL默认排序规则误去重。
+                # 按原文比较大小写、尾部空格和反斜杠。
                 previous = (await session.execute(select(XYAutoReplyMessageLog.id).where(
-                    *scope, cast(XYAutoReplyMessageLog.source_message, LargeBinary) == message.encode("utf-8"),
+                    *scope, BinaryText(XYAutoReplyMessageLog.source_message) == message.encode("utf-8"),
                 ).limit(1))).scalar_one_or_none()
                 if previous is not None:
                     context["api_keyword_previous_success_log_id"] = str(previous)

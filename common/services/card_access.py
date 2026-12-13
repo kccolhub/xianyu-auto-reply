@@ -42,13 +42,13 @@ def dock_access_condition(dock=DockRecord):
         parent.user_id == dock.source_user_id,
         parent.level == 1,
         parent.status.is_(True),
-        parent.owner_disabled == 0,
+        parent.owner_disabled.is_(False),
         ~has_owner_disabled_dock(parent.user_id, parent.card_id),
         parent.allow_sub_dock.is_(True),
     ).correlate(Card, dock))
     return and_(
         not_deleted(Card), Card.is_dockable.is_(True), Card.enabled.is_(True),
-        dock.card_id == Card.id, dock.status.is_(True), dock.owner_disabled == 0,
+        dock.card_id == Card.id, dock.status.is_(True), dock.owner_disabled.is_(False),
         ~has_owner_disabled_dock(dock.user_id, dock.card_id),
         or_(dock.level == 1, and_(dock.level == 2, parent_valid)),
     )

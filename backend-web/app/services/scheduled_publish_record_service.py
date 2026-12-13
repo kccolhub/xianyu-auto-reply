@@ -265,7 +265,7 @@ class ScheduledPublishRecordService:
             await self.session.execute(
                 select(XYDataDictionary.dict_value, XYDataDictionary.dict_label).where(
                     XYDataDictionary.dict_type == PUBLISH_RESULT_DICTIONARY,
-                    XYDataDictionary.enabled == 1,
+                    XYDataDictionary.enabled.is_(True),
                 )
             )
         ).all()

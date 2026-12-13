@@ -77,7 +77,7 @@ class MessageNotificationService:
             select(XYDataDictionary)
             .where(
                 XYDataDictionary.dict_type == NOTIFICATION_TYPE_DICTIONARY,
-                XYDataDictionary.enabled == 1,
+                XYDataDictionary.enabled.is_(True),
                 XYDataDictionary.dict_value.in_(allowed_types),
             )
             .order_by(XYDataDictionary.sort_order.asc(), XYDataDictionary.id.asc())

@@ -12,7 +12,7 @@ def has_owner_disabled_dock(user_id, card_id):
     """生成同用户同货源存在禁用凭证的条件，支持实际编号、模型列与相关子查询。"""
     blocked = aliased(DockRecord)
     return exists(select(blocked.id).where(
-        blocked.user_id == user_id, blocked.card_id == card_id, blocked.owner_disabled == 1,
+        blocked.user_id == user_id, blocked.card_id == card_id, blocked.owner_disabled.is_(True),
     )).correlate_except(blocked)
 
 
@@ -21,7 +21,7 @@ async def owner_disabled_dock_exists(
 ) -> bool:
     """查询用户卡券的禁用凭证；写入前共享锁读，预检使用普通只读查询。"""
     statement = select(DockRecord.id).where(
-        DockRecord.user_id == user_id, DockRecord.card_id == card_id, DockRecord.owner_disabled == 1,
+        DockRecord.user_id == user_id, DockRecord.card_id == card_id, DockRecord.owner_disabled.is_(True),
     ).limit(1)
     if lock:
         statement = statement.with_for_update(read=True)

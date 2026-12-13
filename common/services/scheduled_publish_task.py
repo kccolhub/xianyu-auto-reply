@@ -112,7 +112,7 @@ class ScheduledPublishTask:
             result = await session.execute(
                 select(ScheduledPublishRule)
                 .where(
-                    ScheduledPublishRule.is_enabled == 1,
+                    ScheduledPublishRule.is_enabled.is_(True),
                     not_deleted(ScheduledPublishRule),
                 )
                 .order_by(ScheduledPublishRule.id.asc())

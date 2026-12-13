@@ -23,7 +23,7 @@ async def require_dock_removal_allowed(session: AsyncSession, record_ids: list[i
         return
     statement = select(DockRecord.id).where(
         or_(DockRecord.id.in_(record_ids), DockRecord.parent_dock_id.in_(record_ids)),
-        DockRecord.owner_disabled == 1,
+        DockRecord.owner_disabled.is_(True),
     ).with_for_update().limit(1)
     if (await session.execute(statement)).scalar_one_or_none() is not None:
         raise ValueError("对接记录或下级已被上级禁用，禁止删除或解绑清除禁用状态，请先联系上级恢复")

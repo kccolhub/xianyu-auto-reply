@@ -21,7 +21,9 @@ from collections import deque
 from typing import Dict, Optional
 
 from loguru import logger
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select
+
+from common.models.system_setting import SystemSetting
 
 # 权重配置在 system_settings 中的键（与 backend-web captcha 路由保持一致）
 WEIGHT_KEY_LOCAL = "captcha.real_mouse_weight_local"
@@ -285,13 +287,10 @@ class WeightedSerialScheduler:
                 return None
 
             with engine.connect() as conn:
-                # key 是 MySQL 保留字，必须加反引号
                 rows = conn.execute(
-                    text(
-                        "SELECT `key`, value FROM xy_system_settings "
-                        "WHERE `key` IN (:k_local, :k_remote)"
-                    ),
-                    {"k_local": WEIGHT_KEY_LOCAL, "k_remote": WEIGHT_KEY_REMOTE},
+                    select(SystemSetting.key, SystemSetting.value).where(
+                        SystemSetting.key.in_((WEIGHT_KEY_LOCAL, WEIGHT_KEY_REMOTE)),
+                    )
                 ).fetchall()
             raw_map = {row[0]: row[1] for row in rows}
             for key, cls in ((WEIGHT_KEY_LOCAL, "local"), (WEIGHT_KEY_REMOTE, "remote")):

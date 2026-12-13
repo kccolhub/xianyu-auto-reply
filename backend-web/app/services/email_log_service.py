@@ -104,7 +104,7 @@ class EmailLogService:
                 XYDataDictionary.dict_type.in_(
                     [DICT_TYPE_EMAIL_TRIGGER_OPERATION, DICT_TYPE_EMAIL_SEND_RESULT]
                 ),
-                XYDataDictionary.enabled == 1,
+                XYDataDictionary.enabled.is_(True),
             )
             .order_by(XYDataDictionary.dict_type.asc(), XYDataDictionary.sort_order.asc(), XYDataDictionary.id.asc())
         )

@@ -219,10 +219,10 @@ class RedeliveryTask:
             XYAccount.status == "active",
             or_(
                 XYAccount.auto_confirm == True,
-                XYAccount.only_send_card == 1,
-                XYAccount.agree_deliver_enabled == 1,
+                XYAccount.only_send_card.is_(True),
+                XYAccount.agree_deliver_enabled.is_(True),
             ),
-            XYAccount.scheduled_redelivery == 1,
+            XYAccount.scheduled_redelivery.is_(True),
         )
         result = await session.execute(stmt)
         return list(result.scalars().all())
@@ -251,9 +251,9 @@ class RedeliveryTask:
             XYOrder.placed_at.is_not(None),
             XYOrder.placed_at >= today_start,
             XYOrder.status.in_(["pending_payment", "processing", "pending_ship"]),
-            XYOrder.card_only_delivered == 0,
+            XYOrder.card_only_delivered.is_(False),
             # 双保险：买家已在提货页点「同意」的订单已单独发货，不再走定时补发货
-            XYOrder.agree_deliver_agreed == 0,
+            XYOrder.agree_deliver_agreed.is_(False),
         ).order_by(XYOrder.placed_at)
         
         result = await session.execute(stmt)

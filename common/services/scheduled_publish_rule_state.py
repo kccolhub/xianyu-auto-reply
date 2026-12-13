@@ -28,7 +28,7 @@ async def get_active_publish_rule(
         select(ScheduledPublishRule).where(
             ScheduledPublishRule.id == rule_id,
             ScheduledPublishRule.owner_id == owner_id,
-            ScheduledPublishRule.is_enabled == 1,
+            ScheduledPublishRule.is_enabled.is_(True),
             not_deleted(ScheduledPublishRule),
         ).with_for_update()
     )).scalar_one_or_none()
