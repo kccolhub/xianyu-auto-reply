@@ -52,7 +52,7 @@ RUN python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.cache/ms-playwright/.links
 
 # 创建目录
-RUN mkdir -p /app/websocket/logs /app/static /app/browser_data
+RUN mkdir -p /app/static /app/browser_data
 
 # 暴露端口
 EXPOSE 8090

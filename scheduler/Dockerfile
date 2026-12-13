@@ -38,9 +38,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && apt-get purge -y --auto-remove gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
-# 创建日志目录
-RUN mkdir -p /app/scheduler/logs
-
 # 暴露端口
 EXPOSE 8091
 

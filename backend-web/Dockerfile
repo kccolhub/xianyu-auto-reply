@@ -40,8 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && apt-get purge -y --auto-remove gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/* /root/.cache
 
-# 创建日志目录
-RUN mkdir -p /app/backend-web/logs /app/static/uploads
+RUN mkdir -p /app/static/uploads
 
 # 暴露端口
 EXPOSE 8089

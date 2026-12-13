@@ -32,9 +32,7 @@ _error_file_handler_id: int | None = None
 _current_log_file: Path | None = None
 _current_retention_days: int = DEFAULT_LOG_RETENTION_DAYS
 
-# 文件日志格式与轮转大小（普通日志和错误日志共用）
-_FILE_LOG_FORMAT = "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}"
-_FILE_LOG_ROTATION = os.environ.get('LOG_FILE_MAX_SIZE') or get_settings().log_file_max_size
+_LOG_FORMAT = "{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}"
 _current_log_level = 'INFO'
 
 
@@ -76,17 +74,19 @@ def _add_file_handlers(log_file: Path, retention_days: int) -> tuple[int, int]:
     Returns:
         普通日志处理器 ID 和错误日志处理器 ID。
     """
+    rotation = os.environ.get('LOG_FILE_MAX_SIZE') or get_settings().log_file_max_size
+    retention = f"{retention_days} days"
     common_handler_id = logger.add(
-        ObservableFileSink(log_file, rotation=_FILE_LOG_ROTATION, retention=f"{retention_days} days", encoding='utf-8'),
+        ObservableFileSink(log_file, rotation=rotation, retention=retention, encoding='utf-8'),
         level=_current_log_level,
-        format=_FILE_LOG_FORMAT,
+        format=_LOG_FORMAT,
         enqueue=True,
     )
     error_handler_id = logger.add(
-        ObservableFileSink(log_file.with_name(log_file.stem + '_error.log'), rotation=_FILE_LOG_ROTATION,
-                           retention=f"{retention_days} days", encoding='utf-8'),
+        ObservableFileSink(log_file.with_name(log_file.stem + '_error.log'), rotation=rotation,
+                           retention=retention, encoding='utf-8'),
         level="ERROR",
-        format=_FILE_LOG_FORMAT,
+        format=_LOG_FORMAT,
         enqueue=True,
     )
     return common_handler_id, error_handler_id
@@ -100,8 +100,7 @@ def setup_logging(
 ) -> None:
     """统一配置服务日志
     
-    配置控制台、项目业务日志及项目专属错误日志，并将标准logging转发到loguru。
-    ERROR及以上同条记录双写，控制台和文件使用相同格式、级别与滚动保留策略。
+    将应用和标准 logging 日志输出到 stdout/stderr。LOG_TO_FILE=true 时另写日志文件。
     
     Args:
         log_file: 日志文件路径
@@ -114,29 +113,32 @@ def setup_logging(
     # 禁止DEBUG输出，同时确保ERROR始终进入控制台和正常文件。
     configured_level = logger.level(log_level.upper()).no
     _current_log_level = 'INFO' if configured_level < 20 else 'ERROR' if configured_level > 40 else log_level.upper()
-    _current_log_file = log_file
+    _current_log_file = log_file if get_settings().log_to_file else None
     _current_retention_days = retention_days
 
-    # 确保日志目录存在
-    log_file.parent.mkdir(parents=True, exist_ok=True)
-
-    # 移除默认的 stderr handler
     logger.remove()
     logger.configure(patcher=_beijing_log_time)
 
-    # 添加控制台输出
+    logger.add(
+        sys.stdout,
+        level=_current_log_level,
+        filter=lambda record: record["level"].no < 40,
+        format=_LOG_FORMAT,
+        colorize=False,
+        diagnose=False,
+    )
     logger.add(
         sys.stderr,
-        level=_current_log_level,
-        format=_FILE_LOG_FORMAT,
+        level="ERROR",
+        format=_LOG_FORMAT,
         colorize=False,
+        diagnose=False,
     )
 
-    # 普通日志和控制台共用配置级别，ERROR及以上同时写入项目专属错误文件。
-    _file_handler_id, _error_file_handler_id = _add_file_handlers(
-        log_file,
-        retention_days,
-    )
+    _file_handler_id = _error_file_handler_id = None
+    if _current_log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        _file_handler_id, _error_file_handler_id = _add_file_handlers(log_file, retention_days)
 
     # 配置标准 logging 使用 InterceptHandler
     # 设置根 logger 级别为 INFO，避免第三方库的 DEBUG 日志被转发
@@ -172,11 +174,9 @@ def update_log_retention(retention_days: int, log_applied: bool = True) -> bool:
     """
     global _file_handler_id, _error_file_handler_id, _current_retention_days
 
-    if (
-        _file_handler_id is None
-        or _error_file_handler_id is None
-        or _current_log_file is None
-    ):
+    if _current_log_file is None:
+        return False
+    if _file_handler_id is None or _error_file_handler_id is None:
         logger.warning("日志文件处理器未初始化，无法更新保留天数")
         return False
 
@@ -207,17 +207,16 @@ def update_log_retention(retention_days: int, log_applied: bool = True) -> bool:
 
 async def _query_db_log_retention_value() -> str | None:
     from common.db.session import async_session_maker
-    from sqlalchemy import text
+    from common.models.system_setting import SystemSetting
+    from sqlalchemy import select
 
     async with async_session_maker() as session:
-        result = await session.execute(
-            text("SELECT value FROM xy_system_settings WHERE `key` = :key LIMIT 1"),
-            {"key": "log.retention_days"},
+        value = await session.scalar(
+            select(SystemSetting.value).where(SystemSetting.key == "log.retention_days")
         )
-        row = result.fetchone()
-        if not row or row[0] in (None, ""):
+        if value in (None, ""):
             return None
-        return str(row[0]).strip()
+        return str(value).strip()
 
 
 async def apply_db_log_retention() -> None:
@@ -227,6 +226,8 @@ async def apply_db_log_retention() -> None:
     如果存在且有效，则动态更新当前服务的日志保留天数。
     数据库读取失败时使用默认值，不影响服务启动。
     """
+    if _current_log_file is None:
+        return
     try:
         raw_value = await _query_db_log_retention_value()
         if raw_value is None:
@@ -244,6 +245,8 @@ async def apply_db_log_retention() -> None:
 
 
 async def run_db_log_retention_sync(poll_interval_seconds: int = 5) -> None:
+    if _current_log_file is None:
+        return
     last_error_message: str | None = None
     last_invalid_value: str | None = None
     interval_seconds = max(1, int(poll_interval_seconds or 5))

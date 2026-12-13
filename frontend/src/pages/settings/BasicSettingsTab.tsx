@@ -62,7 +62,7 @@ export function BasicSettingsTab({
             <div className="flex min-h-20 items-center justify-between gap-4 border-b border-slate-100 py-3 dark:border-slate-700">
               <div>
                 <p className="font-medium text-slate-900 dark:text-slate-100">日志保留天数</p>
-                <p className="text-sm text-slate-500 dark:text-slate-400">所有模块日志保留天数，保存后生效（1~365天）</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400">适用于启用了文件日志的服务。统一采集的日志由日志平台管理。</p>
               </div>
               <input
                 type="number"
