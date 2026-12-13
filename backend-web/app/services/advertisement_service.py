@@ -67,7 +67,7 @@ class AdvertisementService:
         """从数据字典读取四类广告的中文名称及费用键。"""
         rows = (await self.session.execute(select(XYDataDictionary).where(
             XYDataDictionary.dict_type == AD_TYPE_DICTIONARY,
-            XYDataDictionary.enabled == 1,
+            XYDataDictionary.enabled.is_(True),
             XYDataDictionary.dict_value.in_([item.value for item in AdType]),
         ).order_by(XYDataDictionary.sort_order))).scalars().all()
         if len(rows) != len(AdType):

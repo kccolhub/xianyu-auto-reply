@@ -1,12 +1,16 @@
-"""数据库公共筛选条件：统一软删除的数值比较，保留模型及别名的数据隔离条件。"""
+"""数据库公共筛选条件。"""
 from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import Boolean
+
 
 def deletion_state(model: Any, is_deleted: bool):
-    """返回软删除状态条件；参数为模型或别名及删除状态，适用于非空0/1字段。"""
-    return model.is_deleted == int(is_deleted)
+    """按模型或别名的列类型筛选布尔或 0/1 软删除字段。"""
+    column = model.is_deleted
+    state = is_deleted if isinstance(column.type, Boolean) else int(is_deleted)
+    return column == state
 
 
 def not_deleted(model: Any):

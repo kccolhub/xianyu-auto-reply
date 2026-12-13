@@ -53,9 +53,9 @@ class SiteMessageNotificationService:
         return [*cls._filters(user_id), SiteMessageNotification.id == notification_id]
 
     async def unread_count(self, user_id: int) -> int:
-        """返回该认证用户的真实未读数，未读按非空0/1数值查询。"""
+        """返回该认证用户的未读通知数。"""
         return int(await self.session.scalar(select(func.count()).select_from(SiteMessageNotification).where(
-            *self._filters(user_id), SiteMessageNotification.is_read == 0,
+            *self._filters(user_id), SiteMessageNotification.is_read.is_(False),
         )) or 0)
 
     @staticmethod
@@ -146,7 +146,7 @@ class SiteMessageNotificationService:
         now = get_beijing_now_naive()
         try:
             await self.session.execute(update(SiteMessageNotification).where(
-                *filters, SiteMessageNotification.is_read == 0,
+                *filters, SiteMessageNotification.is_read.is_(False),
             ).values(is_read=True, read_at=now, updated_at=now))
             await self.session.commit()
         except Exception:
