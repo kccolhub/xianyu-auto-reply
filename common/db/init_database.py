@@ -15,8 +15,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import warnings
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 
 from loguru import logger
 from sqlalchemy import func, insert, select, text
@@ -3980,8 +3982,9 @@ class DatabaseInitializer:
 
 
     async def create_default_admin(self):
-        """创建默认管理员用户 (admin/admin123)"""
+        """初始化管理员，部署环境可以从挂载文件读取初始密码。"""
         logger.info("检查默认管理员用户...")
+        password_file = os.getenv("XIAN_YU_INITIAL_ADMIN_PASSWORD_FILE")
         
         try:
             async with async_session_maker() as session:
@@ -3995,8 +3998,10 @@ class DatabaseInitializer:
                     logger.info("✓ 管理员用户已存在，跳过创建")
                     return
                 
-                # 使用 passlib 创建密码哈希
-                password_hash = get_password_hash("admin123")
+                password = Path(password_file).read_text(encoding="utf-8").strip() if password_file else "admin123"
+                if password_file and len(password) < 16:
+                    raise ValueError("初始管理员密码文件必须包含至少 16 个字符")
+                password_hash = get_password_hash(password)
                 
                 # 插入管理员用户
                 await session.execute(
@@ -4009,12 +4014,12 @@ class DatabaseInitializer:
                 await session.commit()
                 
                 logger.info("✓ 默认管理员用户创建成功")
-                logger.info("  用户名: admin")
-                logger.info("  密码: admin123")
                 
         except IntegrityError:
             logger.info("✓ 管理员用户已存在，跳过创建")
         except Exception as e:
+            if password_file:
+                raise
             logger.error(f"✗ 创建管理员用户失败: {e}")
     
     async def init_system_settings(self):
