@@ -82,7 +82,7 @@ async def get_public_popup_announcements(
         select(PopupAnnouncement)
         .where(
             not_deleted(PopupAnnouncement),
-            PopupAnnouncement.is_enabled == 1,
+            PopupAnnouncement.is_enabled.is_(True),
         )
         .order_by(desc(PopupAnnouncement.created_at))
         .limit(_PUBLIC_POPUP_LIMIT)

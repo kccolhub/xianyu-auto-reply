@@ -109,7 +109,9 @@ class OrderTrendService:
             XYOrder.placed_at < next_day_start(today_start),
             XYOrder.status.notin_(CLOSED_ORDER_STATUSES),
             order_has_account(),
-        ).group_by(func.date(XYOrder.placed_at)).order_by(null())
+        ).group_by(func.date(XYOrder.placed_at))
+        if async_engine.dialect.name in {"mysql", "mariadb"}:
+            statement = statement.order_by(null())
         if owner_id is not None:
             statement = statement.where(XYOrder.owner_id == owner_id)
 

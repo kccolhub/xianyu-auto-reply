@@ -34,7 +34,7 @@ from common.schemas.common import ApiResponse
 from common.utils.auth_scope import is_admin_user
 from common.utils.xianyu_utils import trans_cookies
 from common.utils.xianyu_message_parser import load_content_json, interpret_content
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -102,7 +102,7 @@ async def list_accounts(
             .where(*base_where)
             .order_by(
                 # active排前面
-                func.IF(XYAccount.status == "active", 0, 1),
+                case((XYAccount.status == "active", 0), else_=1),
                 XYAccount.id.desc(),
             )
             .offset((page - 1) * page_size)

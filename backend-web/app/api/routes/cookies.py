@@ -16,6 +16,7 @@ from sqlalchemy import func, select, text
 from app.api import deps
 from common.models.user import User
 from common.models.xy_account import XYAccount
+from common.models.xy_keyword_rule import XYKeywordRule
 from common.utils.time_utils import safe_isoformat
 from common.schemas.account import (
     AccountAutoConfirmUpdate,
@@ -316,18 +317,12 @@ async def list_cookie_details_paginated(
             filter_counts[row.account_id] = row.count
 
     if account_pks:
-        pk_placeholders = ", ".join([f":pk_{i}" for i in range(len(account_pks))])
-        pk_params = {f"pk_{i}": acc_pk for i, acc_pk in enumerate(account_pks)}
-
-        keyword_sql = text(f"""
-            SELECT account_id, COUNT(*) as count
-            FROM xy_keyword_rules
-            WHERE account_id IN ({pk_placeholders}) AND is_active = 1
-            GROUP BY account_id
-        """)
-        keyword_result = await session.execute(keyword_sql, pk_params)
-        for row in keyword_result.fetchall():
-            keyword_counts[row.account_id] = row.count
+        keyword_result = await session.execute(
+            select(XYKeywordRule.account_pk, func.count())
+            .where(XYKeywordRule.account_pk.in_(account_pks), XYKeywordRule.is_active.is_(True))
+            .group_by(XYKeywordRule.account_pk)
+        )
+        keyword_counts = dict(keyword_result.all())
 
     if account_ids:
         today_reply_counts = await AutoReplyStatsService(session).get_today_success_reply_counts_by_account(account_ids)
