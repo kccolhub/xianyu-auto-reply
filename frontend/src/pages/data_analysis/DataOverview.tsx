@@ -4,7 +4,7 @@
  * 展示卖家数据概览，包括核心指标卡片和趋势图表
  * 支持多账号切换、时间范围选择和自定义日期范围
  */
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import {
   BarChart3,
@@ -106,7 +106,9 @@ export function DataOverview() {
   const [customStartDate, setCustomStartDate] = useState('')
   const [customEndDate, setCustomEndDate] = useState('')
   const [loading, setLoading] = useState(false)
-  const [bannerData, setBannerData] = useState<BannerDataItem[]>([])
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const pendingRequest = useRef<AbortController | null>(null)
+  const [bannerData, setBannerData] = useState<BannerDataItem[] | null>(null)
   const [graphData, setGraphData] = useState<GraphDataItem[]>([])
   const [chartMetric, setChartMetric] = useState('vstPv')
 
@@ -144,7 +146,13 @@ export function DataOverview() {
       }
     }
 
+    pendingRequest.current?.abort()
+    const controller = new AbortController()
+    pendingRequest.current = controller
     setLoading(true)
+    setLoadError(null)
+    setBannerData(null)
+    setGraphData([])
     try {
       const params: SellerSummaryRequest = {
         account_id: selectedAccountId,
@@ -153,38 +161,41 @@ export function DataOverview() {
           ? `${toCompactDate(customStartDate)}|${toCompactDate(customEndDate)}`
           : '',
       }
-      const result = await getSellerSummary(params)
+      const result = await getSellerSummary(params, controller.signal)
+      if (controller.signal.aborted) return
       if (result.success && result.data) {
         const summaryData = result.data.data?.graphBannerBenchData
-        if (summaryData) {
-          setBannerData(summaryData.bannerDataList || [])
-          setGraphData(summaryData.graphDataList || [])
-        } else {
-          setBannerData([])
-          setGraphData([])
-        }
+        setBannerData(summaryData?.bannerDataList || [])
+        setGraphData(summaryData?.graphDataList || [])
       } else {
-        addToast({ type: 'error', message: result.message || '获取数据失败' })
-        setBannerData([])
-        setGraphData([])
+        setLoadError(result.message || '获取卖家数据失败')
       }
     } catch {
-      addToast({ type: 'error', message: '获取数据失败，请稍后重试' })
+      if (!controller.signal.aborted) setLoadError('获取卖家数据失败，请稍后重试')
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) {
+        pendingRequest.current = null
+        setLoading(false)
+      }
     }
   }, [selectedAccountId, dateType, customStartDate, customEndDate, addToast])
 
   /** 账号或时间范围变化时重新获取数据（非自定义日期时自动触发） */
   useEffect(() => {
     if (selectedAccountId && dateType !== 'customDate') {
-      fetchData()
+      void fetchData()
+    } else {
+      setLoading(false)
+      setLoadError(null)
+      setBannerData(null)
+      setGraphData([])
     }
+    return () => pendingRequest.current?.abort()
   }, [selectedAccountId, dateType, fetchData])
 
   /** 根据name查找banner数据 */
   const getBannerItem = (name: string): BannerDataItem | undefined => {
-    return bannerData.find((item) => item.name === name)
+    return bannerData?.find((item) => item.name === name)
   }
 
   /** 格式化日期（20260527 -> 05/27） */
@@ -296,7 +307,7 @@ export function DataOverview() {
       )}
 
       {/* 核心指标卡片 + 趋势图表（左右布局） */}
-      {!loading && bannerData.length > 0 && (
+      {!loading && bannerData && bannerData.length > 0 && (
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -398,25 +409,19 @@ export function DataOverview() {
         </motion.div>
       )}
 
-      {/* 流量分布模块（独立的账号和时间选择） */}
+      {!loading && loadError && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+          {loadError}
+        </p>
+      )}
+
+      {!loading && !loadError && !bannerData?.length && (
+        <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+          {!selectedAccountId ? '请选择账号查看数据总览' : bannerData === null && dateType === 'customDate' ? '请选择日期范围后查询' : '该时间范围暂无数据'}
+        </p>
+      )}
+
       <BrowseDistribution />
-
-      {/* 无数据提示 */}
-      {!loading && bannerData.length === 0 && selectedAccountId && (
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
-          <BarChart3 className="w-12 h-12 mb-3" />
-          <p>暂无数据</p>
-          <p className="text-sm mt-1">请确认账号Cookie有效且已开通卖家数据罗盘</p>
-        </div>
-      )}
-
-      {/* 未选择账号提示 */}
-      {!selectedAccountId && (
-        <div className="flex flex-col items-center justify-center py-16 text-gray-400">
-          <Users className="w-12 h-12 mb-3" />
-          <p>请先选择一个账号</p>
-        </div>
-      )}
     </div>
   )
 }

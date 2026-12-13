@@ -3,7 +3,7 @@
  *
  * 独立的账号选择、时间范围和查询，展示来源分布、商品分布、时间分布、地域分布
  */
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
 import { getAccountDetails } from '@/api/accounts'
@@ -70,12 +70,14 @@ export function BrowseDistribution() {
   const [customStartDate, setCustomStartDate] = useState('')
   const [customEndDate, setCustomEndDate] = useState('')
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const pendingRequest = useRef<AbortController | null>(null)
   const [browseData, setBrowseData] = useState<{
     sceneSourceList: ProfileItem[]
     itemCateList: ProfileItem[]
     buyerActiveList: ProfileItem[]
     buyerProvinceList: ProfileItem[]
-  } | null>(null)
+  } | null | undefined>(undefined)
 
   /** 将 yyyy-MM-dd 转为 yyyyMMdd */
   const toCompactDate = (dateStr: string): string => {
@@ -110,7 +112,12 @@ export function BrowseDistribution() {
       }
     }
 
+    pendingRequest.current?.abort()
+    const controller = new AbortController()
+    pendingRequest.current = controller
     setLoading(true)
+    setLoadError(null)
+    setBrowseData(undefined)
     try {
       const params: BrowseSummaryRequest = {
         account_id: selectedAccountId,
@@ -119,26 +126,33 @@ export function BrowseDistribution() {
           ? `${toCompactDate(customStartDate)}|${toCompactDate(customEndDate)}`
           : '',
       }
-      const result = await getBrowseSummary(params)
+      const result = await getBrowseSummary(params, controller.signal)
+      if (controller.signal.aborted) return
       if (result.success && result.data) {
         setBrowseData(result.data.data || null)
       } else {
-        addToast({ type: 'error', message: result.message || '获取流量分布失败' })
-        setBrowseData(null)
+        setLoadError(result.message || '获取流量分布失败')
       }
     } catch {
-      addToast({ type: 'error', message: '获取流量分布失败，请稍后重试' })
-      setBrowseData(null)
+      if (!controller.signal.aborted) setLoadError('获取流量分布失败，请稍后重试')
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) {
+        pendingRequest.current = null
+        setLoading(false)
+      }
     }
   }, [selectedAccountId, dateType, customStartDate, customEndDate, addToast])
 
   /** 非自定义日期时自动触发 */
   useEffect(() => {
     if (selectedAccountId && dateType !== 'customDate') {
-      fetchData()
+      void fetchData()
+    } else {
+      setLoading(false)
+      setLoadError(null)
+      setBrowseData(undefined)
     }
+    return () => pendingRequest.current?.abort()
   }, [selectedAccountId, dateType, fetchData])
 
   return (
@@ -240,11 +254,16 @@ export function BrowseDistribution() {
         </motion.div>
       )}
 
-      {/* 未选择账号提示 */}
-      {!selectedAccountId && (
-        <div className="flex flex-col items-center justify-center py-12 text-gray-400">
-          <p>请先选择一个账号</p>
-        </div>
+      {!loading && loadError && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+          {loadError}
+        </p>
+      )}
+
+      {!loading && !loadError && !browseData && (
+        <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+          {!selectedAccountId ? '请选择账号查看流量分布' : browseData === undefined && dateType === 'customDate' ? '请选择日期范围后查询' : '该时间范围暂无流量数据'}
+        </p>
       )}
     </div>
   )
