@@ -30,7 +30,11 @@ from common.db.default_publish_addresses import (
     build_default_publish_addresses,
 )
 from common.db.auto_relist_schema import ensure_auto_relist_schema
-from common.db.advertisement_schema import ensure_advertisement_schema
+from common.db.advertisement_schema import (
+    ensure_advertisement_schema,
+    ensure_advertisement_status_dictionary,
+    ensure_advertisement_type_dictionary,
+)
 from common.db.site_message_template_schema import ensure_site_message_template_schema
 from common.db.delivery_timeout_schema import ensure_delivery_timeout_index
 from common.db.scheduled_publish_rule_schema import ensure_scheduled_publish_rule_schema
@@ -2491,6 +2495,8 @@ class DatabaseInitializer:
             await conn.run_sync(Base.metadata.create_all)
             await self.init_data_dictionaries(conn)
             await ensure_fund_flow_dictionary(conn)
+            await ensure_advertisement_type_dictionary(conn)
+            await ensure_advertisement_status_dictionary(conn)
             if get_settings().initial_admin_setup_enabled:
                 await prepare_initial_admin_setup(conn)
             else:

@@ -18,6 +18,16 @@ from common.services.advertisement_types import (
 from common.utils.time_utils import get_beijing_now_naive
 
 
+async def ensure_advertisement_type_dictionary(conn) -> None:
+    """补齐缺失的广告类型字典项，保留既有配置。"""
+    now = get_beijing_now_naive()
+    for position, (ad_type, label) in enumerate(AD_TYPE_LABELS.items(), 1):
+        await insert_defaults(conn, XYDataDictionary.__table__, {
+            "dict_type": AD_TYPE_DICTIONARY, "dict_value": ad_type.value, "dict_label": label,
+            "sort_order": position * 10, "enabled": True, "created_at": now, "updated_at": now,
+        }, ("dict_type", "dict_value"))
+
+
 async def ensure_advertisement_status_dictionary(conn) -> None:
     """在启动事务补齐缺失的状态名称；已有名称、顺序、启用标记保持原值。"""
     now = get_beijing_now_naive()
