@@ -29,7 +29,8 @@ from app.services.auto_relist_rule_service import AutoRelistRuleService
 from app.services.auto_relist_serializers import serialize_auto_relist_event, serialize_auto_relist_rule
 from common.models.user import User, UserRole
 from common.schemas.common import ApiResponse
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import StoredImage, store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 from common.utils.local_video_upload import VideoUploadError, save_uploaded_video
 from app.core.paths import get_upload_path
 from common.utils.time_utils import get_beijing_now_naive
@@ -198,7 +199,7 @@ class PublishSingleRequest(BaseModel):
     price: float = Field(..., gt=0)
     original_price: Optional[float] = None
     category: Optional[str] = Field(None, description="商品分类")
-    images: List[str] = Field(..., min_length=1, description="图片本地路径列表（至少1张）")
+    images: List[str] = Field(..., min_length=1, description="图片地址或本地路径列表（至少1张）")
     platform_category_id: Optional[str] = Field(None, max_length=64)
     platform_category_name: Optional[str] = Field(None, max_length=100)
     platform_channel_category_id: Optional[str] = Field(None, max_length=64)
@@ -995,39 +996,46 @@ async def clear_publish_logs(
 async def upload_product_images(
     files: List[UploadFile] = File(...),
     current_user: User = Depends(get_current_active_user),
+    session: AsyncSession = Depends(get_db_session),
 ) -> Dict[str, Any]:
     """上传商品图片（支持多张，最多9张，每张最大5MB）
 
-    返回本地文件路径列表，这些路径将直接传给 Playwright 的 set_input_files。
+    返回发布流程使用的图片地址及预览链接。
     """
     upload_dir = get_upload_path("products")
 
     if len(files) > 9:
         return ApiResponse(success=False, message="最多上传9张图片")
 
-    saved_paths: List[str] = []
-    saved_urls: List[str] = []
+    saved: list[StoredImage] = []
 
     for file in files:
         try:
-            filepath, filename, _ = await save_uploaded_image(
+            stored = await store_uploaded_image(
                 file,
                 upload_dir,
+                "/static/uploads/products",
+                owner_id=current_user.id,
+                session=session,
             )
         except ImageUploadError as exc:
+            for previous in saved:
+                await previous.discard(session)
             # 在消息里带上具体哪张图片出错，方便前端展示
             return ApiResponse(
                 success=False,
                 message=f"文件 {file.filename}: {exc.message}",
             )
 
-        saved_paths.append(str(filepath))                          # 绝对路径，用于 Playwright
-        saved_urls.append(f"/static/uploads/products/{filename}")  # URL，用于前端预览
+        saved.append(stored)
 
     return ApiResponse(
         success=True,
-        message=f"成功上传 {len(saved_paths)} 张图片",
-        data={"paths": saved_paths, "urls": saved_urls},
+        message=f"成功上传 {len(saved)} 张图片",
+        data={
+            "paths": [str(item.filepath) if item.filepath else item.url for item in saved],
+            "urls": [item.url for item in saved],
+        },
     )
 
 

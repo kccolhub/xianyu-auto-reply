@@ -30,12 +30,12 @@ from common.models.ai_listing_config import AiListingConfig
 from common.models.ai_listing_task import AiListingTask
 from common.services.ai_image_client import (
     DEFAULT_IMAGE_TIMEOUT,
-    SavedImage,
     cleanup_saved_images,
     generate_images,
 )
 from common.services.ai_text_client import DEFAULT_TEXT_TIMEOUT
 from common.services.xianyu_item_snapshot import as_bool
+from common.utils.image_storage import StoredImage
 
 # 图片生成的并发度（单任务内）与全局并发上限（跨任务）
 IMAGE_CONCURRENCY = 3
@@ -77,7 +77,8 @@ async def _generate_item_images(
     config: AiListingConfig,
     keyword: str,
     title: str,
-) -> List[SavedImage]:
+    owner_id: int,
+) -> List[StoredImage]:
     """为单条素材生成图片（受全局并发闸门约束）
 
     Args:
@@ -99,6 +100,7 @@ async def _generate_item_images(
             prompt=prompt,
             size=config.image_size or "1024x1024",
             count=int(config.image_count or 1),
+            owner_id=owner_id,
             upload_dir=get_upload_path("products"),
             filename_prefix="ai",
             timeout=DEFAULT_IMAGE_TIMEOUT,
@@ -155,7 +157,7 @@ async def _save_material(
     seq: int,
     item: Dict[str, Any],
     params: Dict[str, Any],
-    images: List[SavedImage],
+    images: List[StoredImage],
 ) -> None:
     """把单条生成结果写入素材库并更新明细状态
 
@@ -166,7 +168,7 @@ async def _save_material(
     image_urls = [image.url for image in images] or fallback_images
     if not image_urls:
         # 素材必须有图片，没有图片直接判失败，避免入库后无法发布
-        cleanup_saved_images(images)
+        await cleanup_saved_images(images)
         await task_service.mark_item_failed(task_id, seq, "未获取到任何图片，且没有可用的兜底图片")
         return
 
@@ -176,7 +178,7 @@ async def _save_material(
         material = await ProductMaterialService(session).create(owner_id, material_data)
     except Exception as exc:
         await session.rollback()
-        cleanup_saved_images(images)
+        await cleanup_saved_images(images)
         logger.error(f"【AI铺货】素材入库失败 task={task_id} seq={seq}：{exc}")
         await task_service.mark_item_failed(task_id, seq, f"素材入库失败：{exc}")
         return
@@ -206,12 +208,12 @@ async def _process_chunk(
     """处理一组素材：图片并发生成，素材串行入库
 
     素材入库必须串行（同一个 AsyncSession 不能并发使用），
-    图片生成是纯 HTTP 调用，可以并发。
+    图片生成和上传各自使用独立的客户端操作与数据库会话，可以并发。
     """
-    images_map: Dict[int, List[SavedImage]] = {}
+    images_map: Dict[int, List[StoredImage]] = {}
     if image_enabled:
         results = await asyncio.gather(
-            *[_generate_item_images(client, config, keyword, item["title"]) for _, item in entries],
+            *[_generate_item_images(client, config, keyword, item["title"], owner_id) for _, item in entries],
             return_exceptions=True,
         )
         for (seq, _item), result in zip(entries, results):

@@ -370,7 +370,8 @@ async def save_item_default_reply(
 
 from fastapi import File, UploadFile
 
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 
 # 图片上传目录 - 使用统一的静态文件根目录（兼容Docker共享卷）
 from app.core.paths import STATIC_ROOT
@@ -396,18 +397,19 @@ async def upload_item_default_reply_image(
 
     try:
         # 保留原行为：只校验类型，不限制文件大小
-        _, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             ITEM_REPLY_UPLOAD_DIR,
+            "/static/uploads/item_reply",
+            owner_id=account.owner_id,
             filename_prefix=f"{cookie_id}_{item_id}",
             validate_size=False,
+            session=account_service.session,
         )
     except ImageUploadError as exc:
         return ApiResponse(success=False, message=exc.message)
 
-    # 返回相对URL路径
-    image_url = f"/static/uploads/item_reply/{filename}"
-    return {"success": True, "image_url": image_url}
+    return {"success": True, "image_url": stored.url}
 
 
 @items_router.delete("/{cookie_id}/{item_id}/default-reply", response_model=ApiResponse)
@@ -472,18 +474,19 @@ async def upload_batch_default_reply_image(
 
     try:
         # 保留原行为：只校验类型，不限制文件大小
-        _, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             ITEM_REPLY_UPLOAD_DIR,
+            "/static/uploads/item_reply",
+            owner_id=account.owner_id,
             filename_prefix=f"{cookie_id}_batch",
             validate_size=False,
+            session=account_service.session,
         )
     except ImageUploadError as exc:
         return ApiResponse(success=False, message=exc.message)
 
-    # 返回相对URL路径
-    image_url = f"/static/uploads/item_reply/{filename}"
-    return {"success": True, "image_url": image_url}
+    return {"success": True, "image_url": stored.url}
 
 
 @items_router.post("/{cookie_id}/batch-default-reply", response_model=ApiResponse)

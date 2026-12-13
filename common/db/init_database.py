@@ -1524,6 +1524,18 @@ class DatabaseInitializer:
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='激活码生成日志表';
         """,
 
+        "xy_image_uploads": """
+            CREATE TABLE IF NOT EXISTS xy_image_uploads (
+                object_key VARCHAR(255) PRIMARY KEY,
+                cdn_url VARCHAR(512) NOT NULL,
+                owner_id BIGINT NOT NULL,
+                content_type VARCHAR(32) NOT NULL,
+                size_bytes BIGINT NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                INDEX ix_xy_image_uploads_owner_id (owner_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        """,
+
         # 37. 商品素材库表
         "xy_product_materials": """
             CREATE TABLE IF NOT EXISTS xy_product_materials (

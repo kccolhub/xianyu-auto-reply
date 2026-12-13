@@ -9,6 +9,7 @@ from common.models.activation_log import ActivationLog
 from common.models.auto_rate_config import AutoRateConfig
 from common.models.dock_record import DockRecord
 from common.models.fund_flow import FundFlow
+from common.models.image_upload import ImageUpload
 from common.models.message_filter import MessageFilter
 from common.models.popup_announcement import PopupAnnouncement
 from common.models.scheduled_red_flower_log import ScheduledRedFlowerLog
@@ -95,6 +96,7 @@ __all__ = [
     "AutoRateConfig",
     "DockRecord",
     "FundFlow",
+    "ImageUpload",
     "MessageFilter",
     "PopupAnnouncement",
     "ScheduledRedFlowerLog",

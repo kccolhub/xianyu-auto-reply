@@ -501,7 +501,7 @@ export const publishSingle = (params: {
   platform_attributes?: PlatformMaterialAttribute[]
   category_source?: 'manual' | 'recommendation'
   category_confidence?: number | null
-  images: string[]        // 本地绝对路径，由 uploadProductImages 返回
+  images: string[]        // 图片 CDN 地址或本地绝对路径，由 uploadProductImages 返回
   videos?: MaterialVideo[]
   quantity?: number
   specifications?: PublishSpecification[]

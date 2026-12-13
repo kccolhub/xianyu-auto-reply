@@ -42,11 +42,13 @@ def _guess_image_suffix(url: str, content_type: str) -> str:
     return _CONTENT_TYPE_SUFFIX_MAP.get(content_type.lower(), ".jpg")
 
 
-async def download_remote_image(url: str) -> str:
+async def download_remote_image(url: str, *, allow_redirects: bool = True) -> str:
     """下载远程图片到公共临时目录并返回本地路径。"""
     async with aiohttp.ClientSession(timeout=_REMOTE_IMAGE_TIMEOUT) as session:
-        async with session.get(url) as response:
+        async with session.get(url, allow_redirects=allow_redirects) as response:
             response.raise_for_status()
+            if not allow_redirects and response.status != 200:
+                raise ValueError(f"远程图片下载失败：HTTP {response.status}")
             content = await response.read()
             if not content:
                 raise ValueError("远程图片内容为空")

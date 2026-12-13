@@ -13,7 +13,8 @@ from common.utils.auth_scope import is_admin_user
 from common.models.confirm_receipt_message import ConfirmReceiptMessage
 from common.models.user import User
 from common.schemas.common import ApiResponse
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 from common.utils.time_utils import get_beijing_now_naive
 
 router = APIRouter(tags=["confirm-receipt-messages"])
@@ -105,22 +106,23 @@ async def upload_confirm_receipt_image(
     current_user: User = Depends(get_current_active_user),
 ):
     """上传确认收货消息图片"""
-    if not await _get_owned_account(account_id, current_user, db):
+    account = await _get_owned_account(account_id, current_user, db)
+    if not account:
         return ApiResponse(success=False, message="账号不存在或无权操作")
     try:
-        _, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             UPLOAD_DIR,
+            "/static/uploads/confirm_receipt",
+            owner_id=account.owner_id,
+            session=db,
             filename_prefix=account_id,
             short_uuid=True,
         )
     except ImageUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    # 返回前端可访问的静态资源URL
-    image_url = f"/static/uploads/confirm_receipt/{filename}"
-
-    return {"success": True, "image_url": image_url}
+    return {"success": True, "image_url": stored.url}
 
 
 async def _get_owned_account(

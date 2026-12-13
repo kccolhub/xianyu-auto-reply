@@ -38,6 +38,12 @@ class ImageManager:
         except Exception as e:
             logger.error(f"创建图片上传目录失败: {e}")
     
+    def prepare_image(self, image_data: bytes) -> bytes | None:
+        """校验并处理图片字节，交给调用方选择保存位置。"""
+        if not self._validate_image_data(image_data):
+            return None
+        return self._process_image(image_data)
+
     def save_image(self, image_data: bytes, original_filename: str = None) -> Optional[str]:
         """保存图片文件"""
         try:

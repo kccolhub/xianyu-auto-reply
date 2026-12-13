@@ -20,6 +20,8 @@ from collections import defaultdict
 from typing import Dict, Optional, Tuple
 from loguru import logger
 
+from common.services.publish_image_service import cleanup_temp_images, download_remote_image
+from common.utils.image_storage import is_webdav_image_url
 from common.utils.xianyu_utils import (
     trans_cookies, generate_device_id, generate_mid, generate_uuid
 )
@@ -2626,6 +2628,20 @@ class XianyuAsync:
         
         return (None, None)
     
+    async def _upload_webdav_image_for_message(self, image_url: str) -> str:
+        """将素材上传到闲鱼消息使用的 CDN，业务记录仍引用原始素材。"""
+        from app.utils.image_uploader import ImageUploader
+
+        temp_path = await download_remote_image(image_url, allow_redirects=False)
+        try:
+            async with ImageUploader(self.cookies_str) as uploader:
+                url = await uploader.upload_image(temp_path)
+            if not url:
+                raise ValueError("图片上传到闲鱼CDN失败")
+            return url
+        finally:
+            cleanup_temp_images([temp_path])
+
     async def send_image_msg(self, websocket, chat_id: str, send_user_id: str, image_url: str, card_id: int = None,
                              keyword: str = None, default_reply_item_id=None, image_index: int = None,
                              *, before_send=None):
@@ -2677,7 +2693,10 @@ class XianyuAsync:
                           "goofish.com", "taobaocdn.com", "tbcdn.cn", "aliimg.com"]
             is_cdn = any(domain in image_url.lower() for domain in cdn_domains)
             
-            if is_cdn:
+            if is_webdav_image_url(image_url):
+                cdn_url = await self._upload_webdav_image_for_message(image_url)
+                need_get_size_from_url = True
+            elif is_cdn:
                 # CDN链接需要从URL获取尺寸
                 logger.info(f"【{self.cookie_id}】使用已有的CDN图片链接: {image_url}")
                 need_get_size_from_url = True

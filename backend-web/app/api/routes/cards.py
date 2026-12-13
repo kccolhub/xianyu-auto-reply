@@ -16,7 +16,8 @@ from app.services.selectable_card_service import SelectableCardService
 from common.models.user import User
 from common.schemas.common import ApiResponse
 from common.utils.auth_scope import resolve_owner_scope
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 
 router = APIRouter(tags=["cards"], route_class=CardAPIRoute)
 
@@ -193,23 +194,25 @@ async def delete_card(
 async def upload_card_image(
     image: UploadFile = File(...),
     current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
 ):
     """上传卡券图片
 
     支持上传单张图片，返回图片URL
     """
     try:
-        _, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             CARD_UPLOAD_DIR,
+            "/static/uploads/cards",
+            owner_id=current_user.id,
+            session=session,
             filename_prefix=str(current_user.id),
         )
     except ImageUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    # 返回相对URL路径
-    image_url = f"/static/uploads/cards/{filename}"
-    return {"success": True, "image_url": image_url}
+    return {"success": True, "image_url": stored.url}
 
 
 @router.post("/batch-delete")

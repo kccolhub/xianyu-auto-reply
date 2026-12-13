@@ -165,6 +165,11 @@ class BaseConfig(BaseSettings):
     # 静态文件目录（Docker 环境通过共享卷挂载，本地回退到 static）
     # 通过环境变量 STATIC_DIR 配置，禁止写死绝对路径
     static_dir: str = Field(default="static", alias="STATIC_DIR")
+    image_webdav_url: str = ""
+    image_webdav_username: str = ""
+    image_webdav_password: str = Field(default="", repr=False)
+    image_webdav_cdn_origin: str = ""
+    image_webdav_object_prefix: str = ""
 
     # IM Token 缓存（xy_token_cache 表）的基础随机过期时间区间（小时）。
     # 基础 TTL 取值后还会追加 1~5 小时的秒级随机偏移，进一步分散到期时间。

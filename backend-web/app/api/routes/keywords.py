@@ -12,7 +12,8 @@ from common.models.user import User
 from common.schemas.common import ApiResponse
 from common.schemas.keyword import KeywordDetail, KeywordTextList, KeywordTextUpdatePayload
 from common.utils.auth_scope import resolve_owner_scope
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 from app.services.account_service import AccountService
 from app.services.keyword_service import KeywordService
 
@@ -294,15 +295,18 @@ async def add_image_keyword(
 
     try:
         # 保留原行为：只校验类型，不限制文件大小
-        filepath, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             upload_dir,
+            "/static/uploads/keywords",
+            owner_id=account.owner_id,
+            session=keyword_service.session,
             validate_size=False,
         )
     except ImageUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    image_url = f"/static/uploads/keywords/{filename}"
+    image_url = stored.url
 
     # 保存图片关键词到数据库
     # 空字符串统一转为 None，与 service 层保持一致
@@ -317,13 +321,12 @@ async def add_image_keyword(
         )
     except ValueError as e:
         # 关键词已存在等业务错误：回滚已上传文件
-        if filepath.exists():
-            filepath.unlink()
+        await stored.discard(keyword_service.session)
         return ApiResponse(success=False, message=str(e))
     except Exception as e:
         # 其他异常：回滚已上传文件
-        if filepath.exists():
-            filepath.unlink()
+        await keyword_service.session.rollback()
+        await stored.discard(keyword_service.session)
         return ApiResponse(success=False, message=f"图片关键词保存失败: {str(e)}")
 
     return ApiResponse(

@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import deps
 from common.models.user import User
 from common.utils.auth_scope import resolve_owner_scope
-from common.utils.local_image_upload import ImageUploadError, save_uploaded_image
+from common.utils.image_storage import store_uploaded_image
+from common.utils.local_image_upload import ImageUploadError
 from common.utils.default_reply_api import validate_api_url, normalize_api_timeout
 from common.utils.default_reply_location import EXTERNAL_CONTACT_REPLY_TYPE, validate_external_contact_fields
 from common.models.user_setting import UserSetting
@@ -156,6 +157,7 @@ async def upload_default_reply_image(
     image: UploadFile = File(...),
     current_user: User = Depends(deps.get_current_active_user),
     account_service: AccountService = Depends(deps.get_account_service),
+    session: AsyncSession = Depends(deps.get_db_session),
 ):
     """上传默认回复图片"""
     # 管理员可以操作所有账号，普通用户只能操作自己的账号
@@ -166,18 +168,19 @@ async def upload_default_reply_image(
 
     try:
         # 保留原行为：只校验类型，不限制文件大小
-        _, filename, _ = await save_uploaded_image(
+        stored = await store_uploaded_image(
             image,
             UPLOAD_DIR,
+            "/static/uploads/default_reply",
+            owner_id=account.owner_id,
+            session=session,
             filename_prefix=account_id,
             validate_size=False,
         )
     except ImageUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    # 返回相对URL路径
-    image_url = f"/static/uploads/default_reply/{filename}"
-    return {"success": True, "image_url": image_url}
+    return {"success": True, "image_url": stored.url}
 
 
 @router.get("")

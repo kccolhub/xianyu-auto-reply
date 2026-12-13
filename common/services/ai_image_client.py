@@ -18,7 +18,7 @@ import base64
 import ipaddress
 import socket
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -26,7 +26,8 @@ from loguru import logger
 
 from common.services.ai_provider_service import build_openai_url
 from common.services.ai_text_client import AiCallError, request_json_with_retries
-from common.utils.local_image_upload import DEFAULT_MAX_SIZE, save_image_bytes
+from common.utils.image_storage import StoredImage, store_image_bytes
+from common.utils.local_image_upload import DEFAULT_MAX_SIZE
 
 # 默认请求超时（秒）：图片生成普遍比文案慢
 DEFAULT_IMAGE_TIMEOUT = 180.0
@@ -39,18 +40,6 @@ MAX_IMAGE_COUNT = 9
 
 # 素材图片对外访问前缀（与 /product-publish/upload/images 保持一致）
 IMAGE_URL_PREFIX = "/static/uploads/products"
-
-
-class SavedImage(NamedTuple):
-    """已落盘的图片
-
-    Attributes:
-        url: 可入库、可被前端预览的相对地址。
-        filepath: 本地绝对路径，供调用方在业务失败时清理。
-    """
-
-    url: str
-    filepath: Path
 
 
 async def _ensure_public_http_url(url: str) -> None:
@@ -196,12 +185,13 @@ async def generate_images(
     prompt: str,
     size: str,
     count: int,
+    owner_id: int,
     upload_dir: Path,
     filename_prefix: str = "ai",
     timeout: float = DEFAULT_IMAGE_TIMEOUT,
     client: Optional[httpx.AsyncClient] = None,
-) -> list[SavedImage]:
-    """调用图片生成接口并把结果落盘
+) -> list[StoredImage]:
+    """调用图片生成接口并保存素材。
 
     Args:
         base_url: 图片接口基础地址。
@@ -210,6 +200,7 @@ async def generate_images(
         prompt: 图片提示词。
         size: 图片尺寸，如 1024x1024。
         count: 期望生成张数（会被压到 1~9）。
+        owner_id: 素材所属用户。
         upload_dir: 落盘目录（一般是 get_upload_path("products")）。
         filename_prefix: 文件名前缀。
         timeout: 单次请求超时（秒）。
@@ -232,7 +223,7 @@ async def generate_images(
 
     owns_client = client is None
     http_client = client or httpx.AsyncClient(timeout=timeout)
-    saved: list[SavedImage] = []
+    saved: list[StoredImage] = []
     try:
         data = await request_json_with_retries(
             http_client, url, headers, payload, timeout, label="图片接口"
@@ -243,8 +234,9 @@ async def generate_images(
         for item in items[:safe_count]:
             try:
                 content = await _resolve_image_bytes(http_client, item, timeout)
-                filepath, filename = await save_image_bytes(
-                    content, upload_dir, filename_prefix=filename_prefix, short_uuid=True
+                stored = await store_image_bytes(
+                    content, upload_dir, IMAGE_URL_PREFIX,
+                    owner_id=owner_id, filename_prefix=filename_prefix, short_uuid=True,
                 )
             except asyncio.CancelledError:
                 raise
@@ -253,38 +245,30 @@ async def generate_images(
                 last_error = getattr(exc, "message", str(exc))
                 logger.warning(f"【AI铺货】单张图片处理失败，已跳过：{last_error}")
                 continue
-            saved.append(SavedImage(url=f"{IMAGE_URL_PREFIX}/{filename}", filepath=filepath))
+            saved.append(stored)
 
         if not saved:
             raise AiCallError(f"图片生成失败：{last_error or '没有可用的图片'}")
         return saved
     except BaseException:
         # 整体失败时清理已落盘的图片，避免孤儿文件
-        cleanup_saved_images(saved)
+        await cleanup_saved_images(saved)
         raise
     finally:
         if owns_client:
             await http_client.aclose()
 
 
-def cleanup_saved_images(images: list[SavedImage]) -> None:
-    """删除已落盘的图片（素材入库失败时调用，避免留下孤儿文件）
-
-    Args:
-        images: 待清理的图片列表。
-    """
+async def cleanup_saved_images(images: list[StoredImage]) -> None:
+    """清理素材入库失败时已保存的图片。"""
     for image in images:
-        try:
-            image.filepath.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning(f"【AI铺货】清理图片失败 path={image.filepath} error={exc}")
+        await image.discard()
 
 
 __all__ = [
     "DEFAULT_IMAGE_TIMEOUT",
     "IMAGE_URL_PREFIX",
     "MAX_IMAGE_COUNT",
-    "SavedImage",
     "cleanup_saved_images",
     "generate_images",
 ]
