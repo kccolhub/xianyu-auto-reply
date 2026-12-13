@@ -87,7 +87,6 @@ from . import (
     agree_deliver,
     agree_pickup,
     qr_login,
-    qrcode,
     risk_control_logs,
     account_login_logs,
     db_backup_logs,
@@ -216,7 +215,6 @@ api_router.include_router(agree_deliver.router, prefix="/agree-deliver", tags=["
 # 同意后发货提货页（公开接口，无需登录）
 api_router.include_router(agree_pickup.router, prefix="/agree-pickup", tags=["同意后发货提货页"])
 api_router.include_router(upload.router, prefix="/upload", tags=["文件上传"])
-api_router.include_router(qrcode.router, tags=["群二维码"])  # 已定义prefix="/qrcode"
 
 # Cookie和验证
 api_router.include_router(cookie_refresh.router, tags=["Cookie刷新管理"])  # 已定义prefix="/cookie-refresh"

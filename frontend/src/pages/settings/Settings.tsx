@@ -10,7 +10,6 @@ import {
   buildHiddenMenuSettingsPayload,
   getHiddenMenuKeysFromSettings,
   getSystemSettings,
-  normalizeAuthFooterAdSettings,
   normalizeDisclaimerSettings,
   normalizeLoginBrandingSettings,
   testEmailSend,
@@ -26,7 +25,6 @@ import {
   normalizeThemeFontSettings,
 } from '@/utils/theme'
 import type {
-  AuthFooterAdSettings,
   DisclaimerSettings,
   LoginBrandingSettings,
   SystemSettings,
@@ -46,7 +44,6 @@ import { SecuritySettingsTab } from './SecuritySettingsTab'
 import { SystemSettingsTabs } from './SystemSettingsTabs'
 import { TestEmailModal } from './TestEmailModal'
 import { UserNetworkSettingsTab } from './UserNetworkSettingsTab'
-import { useQrcodeSettings } from './useQrcodeSettings'
 import { useSettingsActions } from './useSettingsActions'
 import type { SettingsTab } from './settingsTypes'
 
@@ -61,7 +58,6 @@ export function Settings() {
   const [testEmail, setTestEmail] = useState('')
   const [sendingTestEmail, setSendingTestEmail] = useState(false)
   const settingsRef = useRef<SystemSettings | null>(null)
-  const qrcodes = useQrcodeSettings()
 
   settingsRef.current = settings
   const getCurrentSettings = useCallback(() => settingsRef.current, [])
@@ -80,13 +76,12 @@ export function Settings() {
       setSettings(result.data)
       setIsExeMode(Boolean(result.data['runtime.is_exe_mode']))
       setHiddenMenuKeys(getHiddenMenuKeysFromSettings(result.data))
-      await qrcodes.loadQrcodes()
     } catch (error) {
       addToast({ type: 'error', message: getApiErrorMessage(error, '加载系统设置失败') })
     } finally {
       setLoading(false)
     }
-  }, [_hasHydrated, addToast, isAuthenticated, qrcodes.loadQrcodes, setHiddenMenuKeys, setIsExeMode, token, user?.is_admin])
+  }, [_hasHydrated, addToast, isAuthenticated, setHiddenMenuKeys, setIsExeMode, token, user?.is_admin])
 
   useEffect(() => {
     if (!_hasHydrated || !isAuthenticated || !token) return
@@ -138,7 +133,6 @@ export function Settings() {
   const themeAppearance = normalizeThemeAppearanceSettings(settings)
   const themeFont = normalizeThemeFontSettings(settings)
   const loginBranding = normalizeLoginBrandingSettings(settings)
-  const authFooterAd = normalizeAuthFooterAdSettings(settings)
   const disclaimer = normalizeDisclaimerSettings(settings)
 
   return (
@@ -167,23 +161,18 @@ export function Settings() {
         settings={settings}
         setSettings={setSettings}
         smtpSaving={actions.saving('smtp')}
-        qrcodeUrls={qrcodes.urls}
-        qrcodeUploading={qrcodes.uploading}
         onSmtpSave={() => void actions.saveSmtp()}
         onOpenTestEmail={() => setShowTestEmailModal(true)}
-        onUploadQrcode={(type, file) => void qrcodes.upload(type, file)}
       />}
 
       {activeTab === 'appearance' && <AppearanceSettingsTab
         themeAppearanceSettings={themeAppearance}
         themeFontSettings={themeFont}
         loginBrandingSettings={loginBranding}
-        authFooterAdSettings={authFooterAd}
         disclaimerSettings={disclaimer}
         themeAppearanceSaving={actions.saving('themeAppearance')}
         themeFontSaving={actions.saving('themeFont')}
         loginBrandingSaving={actions.saving('branding')}
-        authFooterAdSaving={actions.saving('footerAd')}
         disclaimerSaving={actions.saving('disclaimer')}
         onThemeAppearanceChange={handleThemeAppearanceChange}
         onThemeAppearanceSave={() => void actions.saveThemeAppearance(themeAppearance)}
@@ -191,8 +180,6 @@ export function Settings() {
         onThemeFontSave={() => void actions.saveThemeFont(themeFont)}
         onLoginBrandingChange={(key: keyof LoginBrandingSettings, value: string) => setSettings((current) => ({ ...(current ?? {}), [key]: value }))}
         onLoginBrandingSave={() => void actions.saveLoginBranding(loginBranding)}
-        onAuthFooterAdChange={(key: keyof AuthFooterAdSettings, value: string) => setSettings((current) => ({ ...(current ?? {}), [key]: value }))}
-        onAuthFooterAdSave={() => void actions.saveAuthFooterAd(authFooterAd)}
         onDisclaimerChange={(key: keyof DisclaimerSettings, value: string) => setSettings((current) => ({ ...(current ?? {}), [key]: value }))}
         onDisclaimerSave={() => void actions.saveDisclaimer(disclaimer)}
       />}

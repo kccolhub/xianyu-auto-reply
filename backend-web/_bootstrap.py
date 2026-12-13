@@ -29,7 +29,7 @@ from starlette.types import ASGIApp
 
 from app.core.config import get_settings
 from app.core.public_error_response import PublicDatabaseErrorMiddleware
-from app.core.qrcode_files import STATIC_ROOT, QrcodeStaticFiles
+from app.core.static_files import STATIC_ROOT, ProtectedStaticFiles
 from app.services.db_backup_log_service import DbBackupLogService
 from app.services.system_setting_service import SystemSettingService
 from common.core.request_origin_log import RequestOriginLoggingMiddleware
@@ -286,7 +286,7 @@ app.add_middleware(
 
 # 静态资源和二维码上传使用同一个配置目录。
 STATIC_ROOT.mkdir(parents=True, exist_ok=True)
-app.mount("/static", QrcodeStaticFiles(directory=str(STATIC_ROOT)), name="static")
+app.mount("/static", ProtectedStaticFiles(directory=str(STATIC_ROOT)), name="static")
 logger.info("静态文件路径已挂载: /static -> {}", STATIC_ROOT)
 
 

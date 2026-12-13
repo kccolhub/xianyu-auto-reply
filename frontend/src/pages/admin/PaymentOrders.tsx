@@ -29,7 +29,7 @@ export function PaymentOrders() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><nav aria-label="面包屑" className="mb-1 text-xs text-slate-500 dark:text-slate-400">管理员 / 付款订单</nav>
           <h1 className="page-title">付款订单</h1>
-          <p className="page-description">查询余额充值、广告付款与自助解封订单，日期按创建时间筛选，时间为北京时间。</p></div>
+          <p className="page-description">付款订单按创建时间筛选，时间为北京时间。</p></div>
         <button type="button" className="btn-ios-secondary" disabled={loading} onClick={() => load(page, pageSize, filters)}><RefreshCw className="h-4 w-4" />刷新</button>
       </div>
       <section className="vben-card"><div className="vben-card-body">
@@ -42,7 +42,7 @@ export function PaymentOrders() {
           ] as const).map(([field, title, type]) => <div className="input-group" key={field}>
             <label htmlFor={`payment-${field}`} className="input-label">{title}</label>
             <select id={`payment-${field}`} className="input-ios" value={draft[field] || ''} onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}>
-              <option value="">全部</option>{dictionaries[type]?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              <option value="">全部</option>{dictionaries[type]?.filter((option) => field !== 'order_type' || option.value !== 'unblock').map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select></div>)}
           {([['start_date', '开始日期'], ['end_date', '结束日期']] as const).map(([field, title]) => <div className="input-group" key={field}>
             <label htmlFor={`payment-${field}`} className="input-label">{title}</label>
