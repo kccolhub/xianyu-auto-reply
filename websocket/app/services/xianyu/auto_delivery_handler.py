@@ -49,6 +49,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiBody, CardApiConfigurationError, CardApiError, parse_card_api_config, request_api_card_content
 from common.services.card_consumption_errors import CardConsumptionConfigurationError
 from common.services.agent_delivery_settlement import AgentSettlementCommitUncertainError, settle_agent_deliveries
+from common.services.nodus_fulfillment import allocate_nodus_code, nodus_card_config, validate_nodus_sku
 from common.services.order_delivery_result import has_incomplete_delivery
 from common.services.order_service import OrderDetailService, OrderService
 from common.services.settlement_service import SettlementService
@@ -251,7 +252,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             result = await self.send_msg(current_ws, chat_id, send_user_id, content)
             if isinstance(result, dict) and result.get("success"):
                 if attempt > 0:
-                    logger.info(f"【{self.cookie_id}】消息重试第{attempt}次发送成功: {content[:30]}...")
+                    logger.info(f"【{self.cookie_id}】消息重试第{attempt}次发送成功")
                 return result
             # 最后一次不再重试
             if attempt >= max_retries:
@@ -338,9 +339,9 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 send_ok = isinstance(result, dict) and result.get("success", False)
                 if send_ok:
                     if msg_time and user_url:
-                        logger.info(f'[{msg_time}] 【自动发货文字】第 {i+1}/{len(messages)} 条已向 {user_url} 发送: {msg[:50]}...')
+                        logger.info(f'[{msg_time}] 【自动发货文字】第 {i+1}/{len(messages)} 条已向 {user_url} 发送')
                     else:
-                        logger.info(f"【{self.cookie_id}】发送文本消息 {i+1}/{len(messages)}: {msg[:50]}...")
+                        logger.info(f"【{self.cookie_id}】发送文本消息 {i+1}/{len(messages)}")
                 else:
                     all_success = False
                     error_msg = result.get("error_message", "未知错误") if isinstance(result, dict) else "返回值异常"
@@ -360,9 +361,9 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             send_ok = isinstance(result, dict) and result.get("success", False)
             if send_ok:
                 if msg_time and user_url:
-                    logger.info(f'[{msg_time}] 【自动发货文字】已向 {user_url} 发送: {text[:50]}...')
+                    logger.info(f'[{msg_time}] 【自动发货文字】已向 {user_url} 发送')
                 else:
-                    logger.info(f"【{self.cookie_id}】发送文本消息: {text[:50]}...")
+                    logger.info(f"【{self.cookie_id}】已发送文本消息")
             else:
                 all_success = False
                 error_msg = result.get("error_message", "未知错误") if isinstance(result, dict) else "返回值异常"
@@ -1443,6 +1444,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                                 skip_confirm=skip_shipping_confirm,
                                 closed_order_card_only=closed_order_card_only,
                                 expected_selection=delivery_selection,
+                                delivery_unit=i + 1,
                             )
                             if isinstance(delivery_result, dict):
                                 delivery_content = delivery_result.get('content')
@@ -1779,7 +1781,10 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         # “卡券发送成功再确认发货”开关：开启时需在确认发货前同步等待服务端回执
                         send_before_confirm_active = (
                             not skip_shipping_confirm
-                            and self.is_send_before_confirm_enabled()
+                            and (
+                                self.is_send_before_confirm_enabled()
+                                or (delivery_selection and delivery_selection.nodus_sku is not None)
+                            )
                             and bool(order_id)
                         )
                         only_send_card_result = only_send_card_mode and not platform_shipping_confirmed
@@ -1828,7 +1833,10 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         elif send_before_confirm_active and not any_send_failed and not card_intercept_reason:
                             logger.info(f'[{msg_time}] 【{self.cookie_id}】卡券发送成功，开始执行确认发货: order_id={order_id}')
                             if self.is_auto_confirm_enabled():
-                                confirm_result = await self.auto_confirm(
+                                confirm_shipping = self.auto_confirm
+                                if pre_check.get('deferred_nodus_freeshipping'):
+                                    confirm_shipping = partial(self.auto_freeshipping, buyer_id=send_user_id)
+                                confirm_result = await confirm_shipping(
                                     order_id, item_id, delivery_binding=delivery_selection.binding if delivery_selection else None,
                                 )
                                 if confirm_result.get('skipped_only_send_card'):
@@ -1893,6 +1901,8 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         delivery_incomplete = api_fetch_failed or (
                             (configuration_break or bool(settlement_fail_reason)) and not platform_shipping_confirmed
                         )
+                        if send_before_confirm_active and delivery_selection and delivery_selection.nodus_sku is not None:
+                            delivery_incomplete = delivery_incomplete or not (platform_shipping_confirmed or only_send_card_result)
                         delivery_stop_msg = None
                         result_values = {}
                         if delivery_stopped:
@@ -2316,7 +2326,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             return {"error": f"确认发货模块调用失败: {self._safe_str(e)}", "order_id": order_id}
 
     async def auto_freeshipping(self, order_id, item_id, buyer_id, retry_count=0, force: bool = False,
-                                *, delivery_binding: DeliveryCardBinding | None = None):
+                                *, delivery_binding: DeliveryCardBinding | None = None, before_auto_delivery: bool = False):
         """自动免拼发货 - 使用重构后的免拼发货服务
 
         force=True 用于「同意后发货」买家在提货页点击「同意」后的显式发货动作：
@@ -2345,6 +2355,16 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     "error": "账号已开启同意后发货不确认发货",
                     "order_id": order_id,
                 }
+            if before_auto_delivery:
+                order = db_manager.get_order_by_id(order_id, account_id=self.cookie_id) or {}
+                spec_name, spec_value = order.get('spec_name'), order.get('spec_value')
+                if db_manager.get_item_multi_spec_status(self.cookie_id, item_id) and not (spec_name and spec_value):
+                    detail = await self.fetch_order_detail_info(order_id, item_id, buyer_id) or {}
+                    spec_name, spec_value = detail.get('spec_name'), detail.get('spec_value')
+                cards = db_manager.get_cards_by_item_id(item_id, spec_name, spec_value, user_id=self.parent.user_id)
+                selected = select_automatic_delivery_card(cards)
+                if selected and selected['type'] == 'api' and nodus_card_config(selected.get('api_config')) is not None:
+                    return {"success": False, "deferred_nodus_freeshipping": True}
             logger.warning(f"【{self.cookie_id}】开始免拼发货，订单ID: {order_id}")
 
             # 获取 account_pk
@@ -2471,6 +2491,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
         closed_order_card_only: bool = False,
         *,
         expected_selection: DeliveryCardSelection | None = None,
+        delivery_unit: int = 1,
     ):
         """自动发货功能 - 根据商品ID获取卡券，执行延时，确认发货，发送内容
 
@@ -2562,7 +2583,17 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             # 对接卡券发货前校验：最低售价 + 金额覆盖手续费和成本
             binding = delivery_card_binding(card)
             card_source, dock_record_id = binding.source, binding.dock_id
-            selection = DeliveryCardSelection(binding, card['type'], bool(card.get('use_no_logistics_form')))
+            nodus_config = nodus_card_config(card.get('api_config')) if card['type'] == 'api' else None
+            nodus_sku = None
+            if nodus_config is not None:
+                try:
+                    nodus_sku = validate_nodus_sku(nodus_config)
+                    if card_source != 'own' or closed_order_card_only:
+                        raise CardApiConfigurationError("Nodus 取码需要已付款的订单及自有卡券")
+                except CardApiConfigurationError as error:
+                    return {"content": None, "delivery_configuration_changed": True,
+                            "early_break_reason": str(error), "platform_shipping_confirmed": False}
+            selection = DeliveryCardSelection(binding, card['type'], bool(card.get('use_no_logistics_form')), nodus_sku)
             if expected_selection is not None and selection != expected_selection:
                 return {"content": None, "delivery_configuration_changed": True,
                         "early_break_reason": "订单商品的卡券来源或发货模式已变更，已停止继续取卡",
@@ -2647,6 +2678,10 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     current.get('id') == card.get('id')
                     and current.get('card_source', 'own') == card_source
                     and (current.get('dock_record_id') or 0) == (dock_record_id or 0)
+                    and (
+                        card['type'] != 'api'
+                        or nodus_card_config(current.get('api_config')) == nodus_config
+                    )
                     for current in current_cards
                 ):
                     self._last_delivery_fail_reason = "发货延时期间卡券已删除、停用或解绑，请重新检查配置"
@@ -2658,7 +2693,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         "platform_shipping_confirmed": platform_shipping_confirmed,
                     }
 
-            if rule['card_type'] == 'api':
+            if rule['card_type'] == 'api' and nodus_sku is None:
                 try:
                     parse_card_api_config(rule.get('api_config') or rule.get('card_api_config'))
                 except CardApiConfigurationError as error:
@@ -2691,7 +2726,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             send_before_confirm_mode = (
                 not use_no_logistics_form
                 and not skip_confirm
-                and self.is_send_before_confirm_enabled()
+                and (nodus_sku is not None or self.is_send_before_confirm_enabled())
             )
             if send_before_confirm_mode and order_id:
                 if not self.is_auto_confirm_enabled():
@@ -2857,6 +2892,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         text_content = await self._get_api_card_content(
                             rule, order_id, item_id, send_user_id, spec_name, spec_value,
                             chat_id=chat_id, send_user_name=send_user_name,
+                            delivery_unit=delivery_unit,
                             before_request=partial(
                                 require_order_dock_delivery, order_id, self.cookie_id, self.parent.user_id, item_id,
                                 binding=binding,
@@ -3475,10 +3511,35 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
 
     async def _get_api_card_content(
         self, rule, order_id=None, item_id=None, buyer_id=None, spec_name=None, spec_value=None,
-        *, chat_id=None, send_user_name=None, before_request=None,
+        *, chat_id=None, send_user_name=None, before_request=None, delivery_unit: int = 1,
     ) -> str:
         """用订单、商品和买家上下文请求 API 卡券；失败向发货流程传递 CardApiError。"""
-        config = parse_card_api_config(rule.get('api_config') or rule.get('card_api_config'))
+        api_config = rule.get('api_config') or rule.get('card_api_config')
+        nodus_config = nodus_card_config(api_config)
+        if nodus_config is not None:
+            if before_request is not None:
+                raise CardApiConfigurationError("Nodus 供货仅支持自有卡券")
+            from common.models.xy_order import XYOrder
+
+            async with async_session_maker() as session:
+                order = (await session.execute(select(XYOrder.status, XYOrder.quantity).where(
+                    XYOrder.order_no == order_id,
+                    XYOrder.account_id == self.cookie_id,
+                    XYOrder.owner_id == self.parent.user_id,
+                    XYOrder.item_id == item_id,
+                ).order_by(XYOrder.id.desc()).limit(1))).one_or_none()
+            if not order or order.status not in {"pending_ship", "pending", "paid", "待发货"}:
+                raise CardApiError("Nodus 取码要求订单已付款且处于待发货状态")
+            if not 1 <= delivery_unit <= (order.quantity or 1):
+                raise CardApiError("Nodus 取码序号超出订单数量")
+            return await allocate_nodus_code(
+                sku=validate_nodus_sku(nodus_config),
+                account_id=self.cookie_id,
+                order_id=order_id,
+                item_id=item_id,
+                unit_index=delivery_unit,
+            )
+        config = parse_card_api_config(api_config)
 
         async def render_body(body: CardApiBody) -> CardApiBody:
             """替换外部卡券接口 JSON 请求体中的闲鱼订单变量。"""

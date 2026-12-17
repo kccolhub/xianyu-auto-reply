@@ -20,6 +20,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiConfigurationError, CardApiError, parse_card_api_config
 from common.services.agent_delivery_settlement import settle_consumed_delivery
 from common.services.card_consumption_errors import CardConsumptionConfigurationError
+from common.services.nodus_fulfillment import nodus_card_config
 from common.services.order_service import OrderService
 from app.services.xianyu.internal_card_delivery import (
     consume_authorized_dock_data,
@@ -1364,6 +1365,8 @@ async def _agree_pickup_deliver_impl(xianyu_live, order_no: str):
     if card_type not in ('text', 'data', 'image', 'api'):
         return {"success": False, "code": 200, "message": f"不支持的卡券类型：{card_type}，请联系卖家", "data": None}
     if card_type == 'api':
+        if nodus_card_config(card.get('api_config')) is not None:
+            return delivery_failure_response("Nodus 卡券通过付款后聊天发货，请联系卖家", platform_shipping_confirmed=False)
         try:
             parse_card_api_config(card.get('api_config'))
         except CardApiConfigurationError as exc:
@@ -1759,6 +1762,12 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
             except CardAccessError as error:
                 return delivery_failure_response(str(error), platform_shipping_confirmed=False)
 
+        nodus_config = nodus_card_config(card.api_config) if card.type == 'api' else None
+        if nodus_config is not None:
+            if closed_order_card_only or is_dock_delivery:
+                return delivery_failure_response("Nodus 取码需要已付款的订单及自有卡券", platform_shipping_confirmed=False)
+            send_before_confirm_mode = not skip_shipping_confirm
+
         if skip_shipping_confirm:
             logger.info(
                 f"【内部API】只发卡券模式：跳过确认发货 + 免拼接口，仅发送卡券: "
@@ -2149,6 +2158,8 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
                             user_id=order_owner_id, card_id=request.card_id,
                             expected_binding=expected_binding, expected_mode=expected_mode,
                         )
+                if current_card.type == 'api' and nodus_card_config(current_card.api_config) != nodus_config:
+                    raise CardAccessError("订单商品的 Nodus 供货配置已变更，已停止继续取卡")
             except CardAccessError as error:
                 early_break_reason = str(error)
                 configuration_break = True
@@ -2227,6 +2238,7 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
                         spec_name=order_info.get('spec_name'),
                         spec_value=order_info.get('spec_value'),
                         chat_id=request.chat_id,
+                        delivery_unit=i + 1,
                         before_request=send_options.get("before_send"),
                     )
                 except DockDeliveryBlocked as error:
@@ -2279,10 +2291,7 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
                         card.description or '',
                         _order_context
                     )
-                    logger.info(
-                        f"【内部API】发送文本消息 第 {idx}/{quantity}: {rendered[:50]}..."
-                        if quantity > 1 else f"【内部API】发送文本消息: {rendered[:50]}..."
-                    )
+                    logger.info(f"【内部API】发送文本消息 第 {idx}/{quantity}")
                     send_ok = await xianyu_live.auto_delivery_handler._send_text_with_separator(
                         ws,
                         request.chat_id,
@@ -2527,6 +2536,8 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
         # 配置中断且尚未平台确认时保留真实状态，并保留已取内容与防重复标记。
         # 独立标记不能伪称账号开启了只发卡券，调用方据此保留状态并提示人工处理。
         delivery_incomplete = api_fetch_failed or (configuration_break and not platform_shipping_confirmed)
+        if nodus_config is not None and send_before_confirm_mode:
+            delivery_incomplete = delivery_incomplete or not platform_shipping_confirmed
         preserve_platform_status = only_send_card_result or (delivery_incomplete and not platform_shipping_confirmed)
 
         # 先构造完整发货结果，配置中断时与订单状态、防重标记原子保存。

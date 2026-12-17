@@ -98,17 +98,26 @@ export function CardDetailModal({ card, onClose, zIndex = 60 }: CardDetailModalP
           {card.type === 'api' && card.api_config && (
             <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
               <h3 className="font-medium text-gray-900 dark:text-white">API配置</h3>
-              <DetailRow label="API地址" value={card.api_config.url || '-'} />
-              <DetailRow label="请求方法" value={card.api_config.method || 'GET'} />
-              <DetailRow label="超时时间" value={`${card.api_config.timeout || 60} 秒`} />
-              {card.api_config.headers && (
-                <DetailRow label="请求头" value={card.api_config.headers} multiline />
-              )}
-              {card.api_config.params && (
-                <DetailRow label="请求参数" value={card.api_config.params} multiline />
-              )}
-              {card.api_config.response_field && (
-                <DetailRow label="响应取值字段" value={card.api_config.response_field} />
+              {card.api_config.provider === 'nodus' ? (
+                <>
+                  <DetailRow label="供货方" value="Nodus" />
+                  <DetailRow label="货源 SKU" value={card.api_config.supplier_sku || '-'} />
+                </>
+              ) : (
+                <>
+                  <DetailRow label="API地址" value={card.api_config.url || '-'} />
+                  <DetailRow label="请求方法" value={card.api_config.method || 'GET'} />
+                  <DetailRow label="超时时间" value={`${card.api_config.timeout || 60} 秒`} />
+                  {card.api_config.headers && (
+                    <DetailRow label="请求头" value={card.api_config.headers} multiline />
+                  )}
+                  {card.api_config.params && (
+                    <DetailRow label="请求参数" value={card.api_config.params} multiline />
+                  )}
+                  {card.api_config.response_field && (
+                    <DetailRow label="响应取值字段" value={card.api_config.response_field} />
+                  )}
+                </>
               )}
             </div>
           )}

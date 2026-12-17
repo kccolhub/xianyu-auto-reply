@@ -45,6 +45,8 @@ const postParams = [
 interface CardFormData {
   name: string
   type: 'api' | 'text' | 'data' | 'image' | ''
+  apiProvider: 'custom' | 'nodus'
+  supplierSku: string
   apiUrl: string
   apiMethod: 'GET' | 'POST'
   apiTimeout: number
@@ -89,6 +91,8 @@ export function cardToFormData(card: CardData): CardFormData {
   return {
     name: card.name || '',
     type: card.type || '',
+    apiProvider: card.api_config?.provider === 'nodus' ? 'nodus' : 'custom',
+    supplierSku: card.api_config?.supplier_sku || '',
     apiUrl: card.api_config?.url || '',
     apiMethod: (card.api_config?.method as 'GET' | 'POST') || 'GET',
     apiTimeout: card.api_config?.timeout || 60,
@@ -123,6 +127,8 @@ export function cardToCopyFormData(card: CardData): CardFormData {
 export const emptyCardFormData: CardFormData = {
   name: '',
   type: 'text',
+  apiProvider: 'custom',
+  supplierSku: '',
   apiUrl: '',
   apiMethod: 'GET',
   apiTimeout: 60,
@@ -185,6 +191,9 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
     addToast({ type: 'success', message: `已添加参数 ${paramName}` })
   }
 
+  const isNodus = formData.type === 'api' && formData.apiProvider === 'nodus'
+  const isCustomApi = formData.type === 'api' && !isNodus
+
   // 验证表单
   const validateForm = (): boolean => {
     if (!formData.name.trim()) {
@@ -195,7 +204,11 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       addToast({ type: 'warning', message: '请选择卡券类型' })
       return false
     }
-    if (formData.type === 'api' && !formData.apiUrl.trim()) {
+    if (isNodus && (!formData.supplierSku.trim() || formData.supplierSku.trim().length > 128)) {
+      addToast({ type: 'warning', message: '请输入 1–128 个字符的 Nodus 货源 SKU' })
+      return false
+    }
+    if (isCustomApi && !formData.apiUrl.trim()) {
       addToast({ type: 'warning', message: '请输入API地址' })
       return false
     }
@@ -256,13 +269,13 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
         return false
       }
     }
-    if (formData.apiHeaders.trim()) {
+    if (isCustomApi && formData.apiHeaders.trim()) {
       try { JSON.parse(formData.apiHeaders) } catch {
         addToast({ type: 'warning', message: '请求头格式错误，请输入有效的JSON' })
         return false
       }
     }
-    if (formData.apiParams.trim()) {
+    if (isCustomApi && formData.apiParams.trim()) {
       try { JSON.parse(formData.apiParams) } catch {
         addToast({ type: 'warning', message: '请求参数格式错误，请输入有效的JSON' })
         return false
@@ -294,7 +307,9 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       spec_value: formData.isMultiSpec ? formData.specValue.trim() : undefined,
     }
 
-    if (formData.type === 'api') {
+    if (isNodus) {
+      cardData.api_config = { provider: 'nodus', supplier_sku: formData.supplierSku.trim() }
+    } else if (isCustomApi) {
       cardData.api_config = {
         url: formData.apiUrl.trim(),
         method: formData.apiMethod,
@@ -351,6 +366,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                   onChange={(v) => {
                     updateField('type', v as CardFormData['type'])
                     if (v !== 'text') updateField('useNoLogisticsForm', false)
+                    if (v === 'api' && formData.apiProvider === 'nodus') updateField('isDockable', false)
                   }}
                   options={cardTypeOptions}
                 />
@@ -361,6 +377,36 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
             {formData.type === 'api' && (
               <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
                 <h3 className="font-medium text-gray-900 dark:text-white">API配置</h3>
+                <div>
+                  <label className="input-label">供货方</label>
+                  <Select
+                    value={formData.apiProvider}
+                    onChange={(v) => {
+                      updateField('apiProvider', v as CardFormData['apiProvider'])
+                      if (v === 'nodus') updateField('isDockable', false)
+                    }}
+                    options={[
+                      { value: 'custom', label: '自定义 API' },
+                      { value: 'nodus', label: 'Nodus' },
+                    ]}
+                  />
+                </div>
+                {isNodus && (
+                  <label className="input-label">
+                    Nodus 货源 SKU
+                    <input
+                      type="text"
+                      value={formData.supplierSku}
+                      onChange={(e) => updateField('supplierSku', e.target.value)}
+                      className="input-ios"
+                      maxLength={128}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+            {isCustomApi && (
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
                 <div>
                   <label className="input-label">API地址</label>
                   <input
@@ -591,6 +637,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                   <input
                     type="checkbox"
                     checked={formData.isDockable}
+                    disabled={isNodus}
                     onChange={(e) => {
                       updateField('isDockable', e.target.checked)
                       if (!e.target.checked) {

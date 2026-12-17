@@ -117,6 +117,8 @@ def parse_card_api_config(value: Any, *, default_timeout: float = 10) -> CardApi
     config = _parse_json(value, "配置")
     if not isinstance(config, dict) or not config:
         raise CardApiConfigurationError("API卡券配置必须是非空 JSON 对象")
+    if config.get("provider") == "nodus":
+        raise CardApiConfigurationError("Nodus 卡券需要通过已付款的闲鱼订单取码")
     raw_url = config.get("url")
     try:
         url = URL(raw_url.strip()) if isinstance(raw_url, str) else URL()

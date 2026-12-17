@@ -12,6 +12,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiConfigurationError, parse_card_api_config
 from common.services.card_delivery_content import consume_batch_data
 from common.services.card_matcher import CardMatcher
+from common.services.nodus_fulfillment import nodus_card_config, validate_nodus_sku
 from common.services.order_delivery_result import read_delivery_result
 from common.db.query_conditions import not_deleted
 
@@ -67,7 +68,13 @@ async def load_authorized_delivery_card(
         raise CardAccessError("卡券类型或无需邮寄表单设置已变更，已停止发货，请重新检查配置")
     if card.type == "api":
         try:
-            parse_card_api_config(card.api_config)
+            nodus_config = nodus_card_config(card.api_config)
+            if nodus_config is None:
+                parse_card_api_config(card.api_config)
+            elif source == "own":
+                validate_nodus_sku(nodus_config)
+            else:
+                raise CardApiConfigurationError("Nodus 供货仅支持自有卡券")
         except CardApiConfigurationError as exc:
             raise CardAccessError(str(exc)) from exc
     return card, source, dock_id
