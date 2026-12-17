@@ -20,7 +20,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiConfigurationError, CardApiError, parse_card_api_config
 from common.services.agent_delivery_settlement import settle_consumed_delivery
 from common.services.card_consumption_errors import CardConsumptionConfigurationError
-from common.services.nodus_fulfillment import nodus_card_config
+from common.services.supplier_fulfillment import supplier_card_config
 from common.services.order_service import OrderService
 from app.services.xianyu.internal_card_delivery import (
     consume_authorized_dock_data,
@@ -1365,8 +1365,8 @@ async def _agree_pickup_deliver_impl(xianyu_live, order_no: str):
     if card_type not in ('text', 'data', 'image', 'api'):
         return {"success": False, "code": 200, "message": f"不支持的卡券类型：{card_type}，请联系卖家", "data": None}
     if card_type == 'api':
-        if nodus_card_config(card.get('api_config')) is not None:
-            return delivery_failure_response("Nodus 卡券通过付款后聊天发货，请联系卖家", platform_shipping_confirmed=False)
+        if supplier_card_config(card.get('api_config')) is not None:
+            return delivery_failure_response("外部供货卡券通过付款后聊天发货，请联系卖家", platform_shipping_confirmed=False)
         try:
             parse_card_api_config(card.get('api_config'))
         except CardApiConfigurationError as exc:
@@ -1762,10 +1762,12 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
             except CardAccessError as error:
                 return delivery_failure_response(str(error), platform_shipping_confirmed=False)
 
-        nodus_config = nodus_card_config(card.api_config) if card.type == 'api' else None
-        if nodus_config is not None:
+        supplier_config = supplier_card_config(card.api_config) if card.type == 'api' else None
+        if (order_info.get("metadata_json") or {}).get("supplier_fulfillment") and supplier_config is None:
+            return delivery_failure_response("该订单已向外部供货方发起过取码，请先核实原货源", platform_shipping_confirmed=False)
+        if supplier_config is not None:
             if closed_order_card_only or is_dock_delivery:
-                return delivery_failure_response("Nodus 取码需要已付款的订单及自有卡券", platform_shipping_confirmed=False)
+                return delivery_failure_response("外部供货取码需要已付款的订单及自有卡券", platform_shipping_confirmed=False)
             send_before_confirm_mode = not skip_shipping_confirm
 
         if skip_shipping_confirm:
@@ -2158,8 +2160,8 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
                             user_id=order_owner_id, card_id=request.card_id,
                             expected_binding=expected_binding, expected_mode=expected_mode,
                         )
-                if current_card.type == 'api' and nodus_card_config(current_card.api_config) != nodus_config:
-                    raise CardAccessError("订单商品的 Nodus 供货配置已变更，已停止继续取卡")
+                if current_card.type == 'api' and supplier_card_config(current_card.api_config) != supplier_config:
+                    raise CardAccessError("订单商品的外部供货配置已变更，已停止继续取卡")
             except CardAccessError as error:
                 early_break_reason = str(error)
                 configuration_break = True
@@ -2536,7 +2538,7 @@ async def _deliver_order_impl(request: DeliverOrderRequest):
         # 配置中断且尚未平台确认时保留真实状态，并保留已取内容与防重复标记。
         # 独立标记不能伪称账号开启了只发卡券，调用方据此保留状态并提示人工处理。
         delivery_incomplete = api_fetch_failed or (configuration_break and not platform_shipping_confirmed)
-        if nodus_config is not None and send_before_confirm_mode:
+        if supplier_config is not None and send_before_confirm_mode:
             delivery_incomplete = delivery_incomplete or not platform_shipping_confirmed
         preserve_platform_status = only_send_card_result or (delivery_incomplete and not platform_shipping_confirmed)
 

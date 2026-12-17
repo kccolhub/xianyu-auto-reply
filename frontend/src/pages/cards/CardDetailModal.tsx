@@ -98,9 +98,11 @@ export function CardDetailModal({ card, onClose, zIndex = 60 }: CardDetailModalP
           {card.type === 'api' && card.api_config && (
             <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-3 space-y-2">
               <h3 className="font-medium text-gray-900 dark:text-white">API配置</h3>
-              {card.api_config.provider === 'nodus' ? (
+              {card.api_config.provider ? (
                 <>
-                  <DetailRow label="供货方" value="Nodus" />
+                  <DetailRow label="供货方式" value="外部货源" />
+                  <DetailRow label="取码接口地址" value={card.api_config.supplier_url || '-'} />
+                  <DetailRow label="取码 Token" value={card.api_config.supplier_token_configured ? '已配置' : '待配置'} />
                   <DetailRow label="货源 SKU" value={card.api_config.supplier_sku || '-'} />
                 </>
               ) : (

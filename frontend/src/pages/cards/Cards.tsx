@@ -401,8 +401,8 @@ export function Cards() {
                           <code className="text-xs bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded truncate block max-w-[220px]">
                             {card.type === 'text' && (card.text_content || '-')}
                             {card.type === 'data' && (card.data_content ? `剩余 ${card.data_content.split('\n').filter((line: string) => line.trim()).length} 条` : '-')}
-                            {card.type === 'api' && (card.api_config?.provider === 'nodus'
-                              ? `Nodus · ${card.api_config.supplier_sku}`
+                            {card.type === 'api' && (card.api_config?.provider
+                              ? `外部货源 · ${card.api_config.supplier_sku}`
                               : (card.api_config?.url || '-'))}
                             {!['text', 'data', 'api', 'image'].includes(card.type) && '-'}
                           </code>

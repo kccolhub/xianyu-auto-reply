@@ -1,0 +1,175 @@
+"""外部供货卡券的配置、凭证及逐张取码协议。"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import re
+import socket
+from typing import Any
+
+import aiohttp
+from aiohttp.resolver import ThreadedResolver
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import select
+from yarl import URL
+
+from common.models.system_setting import SystemSetting
+from common.services.card_api import CardApiConfigurationError, CardApiError
+from common.utils.security import is_weak_jwt_secret
+
+
+def supplier_card_config(value: Any) -> dict[str, Any] | None:
+    """读取数据库 JSON 字符串或已解析的卡券配置。"""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, dict) and value.get("provider") in ("external", "nodus") else None
+
+
+def supplier_public_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "provider": "external",
+        "supplier_url": config.get("supplier_url"),
+        "supplier_sku": config.get("supplier_sku"),
+        "supplier_token_configured": bool(config.get("supplier_token_ciphertext")),
+    }
+
+
+def validate_supplier_sku(config: dict[str, Any]) -> str:
+    sku = config.get("supplier_sku")
+    if not isinstance(sku, str) or not sku.strip() or len(sku.strip()) > 128:
+        raise CardApiConfigurationError("货源 SKU 必须为 1–128 个字符")
+    return sku.strip()
+
+
+def _is_public_ip(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not (ip.is_multicast or ip.is_reserved)
+
+
+def supplier_endpoint(value: Any) -> URL:
+    try:
+        url = URL(value.strip()) if isinstance(value, str) else URL()
+        if (
+            url.scheme != "https" or not url.host or url.user is not None
+            or url.query_string or url.fragment or url.port == 0
+        ):
+            raise ValueError
+        try:
+            ipaddress.ip_address(url.host)
+        except ValueError:
+            return url
+        if _is_public_ip(url.host):
+            return url
+    except (ValueError, UnicodeError):
+        pass
+    raise CardApiConfigurationError("请输入公网 HTTPS 取码接口地址，地址中不能包含账号、查询参数或片段")
+
+
+class PublicSupplierResolver(ThreadedResolver):
+    """仅将已验证为公网地址的 DNS 结果交给连接器。"""
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_UNSPEC):
+        results = await super().resolve(host, port, family)
+        public_results = [result for result in results if _is_public_ip(result["host"])]
+        if not public_results:
+            raise CardApiConfigurationError("取码接口必须解析为公网地址")
+        return public_results
+
+
+async def _supplier_token_cipher(session) -> Fernet:
+    secret = await session.scalar(select(SystemSetting.value).where(SystemSetting.key == "security.jwt_secret_key"))
+    if is_weak_jwt_secret(secret):
+        raise CardApiConfigurationError("系统密钥尚未初始化，请稍后重试")
+    key = hmac.digest(secret.encode(), b"xianyu/supplier-token/v1", "sha256")
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+async def store_supplier_token(session, endpoint: URL, token: str) -> str:
+    if not isinstance(token, str) or not re.fullmatch(r"[!-~]{1,2048}", token):
+        raise CardApiConfigurationError("请输入有效的取码 Token")
+    cipher = await _supplier_token_cipher(session)
+    return cipher.encrypt(json.dumps([str(endpoint), token]).encode()).decode("ascii")
+
+
+async def read_supplier_token(session, endpoint: URL, config: dict[str, Any]) -> str:
+    value = config.get("supplier_token_ciphertext")
+    if not isinstance(value, str) or not value:
+        raise CardApiConfigurationError("请在卡券中配置取码 Token")
+    cipher = await _supplier_token_cipher(session)
+    try:
+        saved_endpoint, token = json.loads(cipher.decrypt(value.encode()))
+    except (InvalidToken, ValueError, TypeError):
+        raise CardApiConfigurationError("请重新填写取码 Token") from None
+    if saved_endpoint != str(endpoint):
+        raise CardApiConfigurationError("取码地址变更后需要重新填写 Token")
+    return token
+
+
+async def allocate_supplier_code(
+    *,
+    endpoint: URL,
+    token: str,
+    sku: str,
+    account_id: str,
+    order_id: str,
+    item_id: str,
+    unit_index: int,
+) -> str:
+    allocation = json.dumps(["xianyu", account_id, order_id, unit_index], separators=(",", ":"))
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Idempotency-Key": hashlib.sha256(allocation.encode()).hexdigest(),
+    }
+    payload = {
+        "channel": "xianyu",
+        "account_id": account_id,
+        "order_id": order_id,
+        "item_id": item_id,
+        "sku": sku,
+        "unit_index": unit_index,
+    }
+    resolver = PublicSupplierResolver()
+    try:
+        connector = aiohttp.TCPConnector(resolver=resolver)
+        async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=5)) as session:
+            for attempt in range(2):
+                try:
+                    async with session.post(endpoint, json=payload, headers=headers, allow_redirects=False) as response:
+                        if response.status in (200, 201):
+                            return await _read_supplier_code(response)
+                        if response.status == 409:
+                            raise CardApiError("供货方拒绝取码，请检查货源库存和原订单分配")
+                        if response.status not in (408, 429) and response.status < 500:
+                            raise CardApiError(f"外部供货取码失败（HTTP {response.status}）")
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    pass
+                if attempt == 0:
+                    await asyncio.sleep(0.25)
+    finally:
+        await resolver.close()
+    raise CardApiError("取码暂时失败，重试将沿用原订单的取码键")
+
+
+async def _read_supplier_code(response: aiohttp.ClientResponse) -> str:
+    try:
+        body = await response.content.readexactly(16_385)
+    except asyncio.IncompleteReadError as error:
+        body = error.partial
+    if len(body) > 16_384:
+        raise CardApiError("取码响应超过 16 KiB")
+    try:
+        code = json.loads(body)["data"]["code"]
+    except (ValueError, KeyError, TypeError):
+        raise CardApiError("取码响应格式无效") from None
+    if not isinstance(code, str) or not code.strip() or len(code) > 512:
+        raise CardApiError("取码响应需返回 1–512 个字符的卡密")
+    return code

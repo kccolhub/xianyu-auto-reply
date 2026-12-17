@@ -40,6 +40,7 @@ from app.services.xianyu.order_dock_delivery import (
 )
 from app.services.xianyu.yifan_api_handler import YifanApiHandler
 from common.db.compat import db_manager
+from common.db.query_conditions import not_deleted
 from common.db.session import async_session_maker
 from common.models.agent_order import AgentOrder
 from common.models.card import Card as CardModel
@@ -49,7 +50,13 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiBody, CardApiConfigurationError, CardApiError, parse_card_api_config, request_api_card_content
 from common.services.card_consumption_errors import CardConsumptionConfigurationError
 from common.services.agent_delivery_settlement import AgentSettlementCommitUncertainError, settle_agent_deliveries
-from common.services.nodus_fulfillment import allocate_nodus_code, nodus_card_config, validate_nodus_sku
+from common.services.supplier_fulfillment import (
+    allocate_supplier_code,
+    read_supplier_token,
+    supplier_card_config,
+    supplier_endpoint,
+    validate_supplier_sku,
+)
 from common.services.order_delivery_result import has_incomplete_delivery
 from common.services.order_service import OrderDetailService, OrderService
 from common.services.settlement_service import SettlementService
@@ -1270,10 +1277,12 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     return
 
                 # 获取锁后检查数据库订单状态，如果已发货则跳过
+                previous_supplier = None
                 if order_id:
                     try:
                         from common.db.compat import db_manager
-                        existing_order = db_manager.get_order_by_id(order_id)
+                        existing_order = db_manager.get_order_by_id(order_id, account_id=self.cookie_id)
+                        previous_supplier = ((existing_order or {}).get("metadata_json") or {}).get("supplier_fulfillment")
                         if existing_order and has_incomplete_delivery(existing_order):
                             logger.warning("订单发货或结算未完成，禁止重复耗卡: order_id={}", order_id)
                             return
@@ -1444,6 +1453,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                                 skip_confirm=skip_shipping_confirm,
                                 closed_order_card_only=closed_order_card_only,
                                 expected_selection=delivery_selection,
+                                previous_supplier=previous_supplier,
                                 delivery_unit=i + 1,
                             )
                             if isinstance(delivery_result, dict):
@@ -1783,7 +1793,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                             not skip_shipping_confirm
                             and (
                                 self.is_send_before_confirm_enabled()
-                                or (delivery_selection and delivery_selection.nodus_sku is not None)
+                                or (delivery_selection and delivery_selection.supplier_sku is not None)
                             )
                             and bool(order_id)
                         )
@@ -1834,7 +1844,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                             logger.info(f'[{msg_time}] 【{self.cookie_id}】卡券发送成功，开始执行确认发货: order_id={order_id}')
                             if self.is_auto_confirm_enabled():
                                 confirm_shipping = self.auto_confirm
-                                if pre_check.get('deferred_nodus_freeshipping'):
+                                if pre_check.get('deferred_supplier_freeshipping'):
                                     confirm_shipping = partial(self.auto_freeshipping, buyer_id=send_user_id)
                                 confirm_result = await confirm_shipping(
                                     order_id, item_id, delivery_binding=delivery_selection.binding if delivery_selection else None,
@@ -1901,7 +1911,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         delivery_incomplete = api_fetch_failed or (
                             (configuration_break or bool(settlement_fail_reason)) and not platform_shipping_confirmed
                         )
-                        if send_before_confirm_active and delivery_selection and delivery_selection.nodus_sku is not None:
+                        if send_before_confirm_active and delivery_selection and delivery_selection.supplier_sku is not None:
                             delivery_incomplete = delivery_incomplete or not (platform_shipping_confirmed or only_send_card_result)
                         delivery_stop_msg = None
                         result_values = {}
@@ -2357,14 +2367,16 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 }
             if before_auto_delivery:
                 order = db_manager.get_order_by_id(order_id, account_id=self.cookie_id) or {}
+                if (order.get("metadata_json") or {}).get("supplier_fulfillment"):
+                    return {"success": False, "deferred_supplier_freeshipping": True}
                 spec_name, spec_value = order.get('spec_name'), order.get('spec_value')
                 if db_manager.get_item_multi_spec_status(self.cookie_id, item_id) and not (spec_name and spec_value):
                     detail = await self.fetch_order_detail_info(order_id, item_id, buyer_id) or {}
                     spec_name, spec_value = detail.get('spec_name'), detail.get('spec_value')
                 cards = db_manager.get_cards_by_item_id(item_id, spec_name, spec_value, user_id=self.parent.user_id)
                 selected = select_automatic_delivery_card(cards)
-                if selected and selected['type'] == 'api' and nodus_card_config(selected.get('api_config')) is not None:
-                    return {"success": False, "deferred_nodus_freeshipping": True}
+                if selected and selected['type'] == 'api' and supplier_card_config(selected.get('api_config')) is not None:
+                    return {"success": False, "deferred_supplier_freeshipping": True}
             logger.warning(f"【{self.cookie_id}】开始免拼发货，订单ID: {order_id}")
 
             # 获取 account_pk
@@ -2491,6 +2503,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
         closed_order_card_only: bool = False,
         *,
         expected_selection: DeliveryCardSelection | None = None,
+        previous_supplier: dict | None = None,
         delivery_unit: int = 1,
     ):
         """自动发货功能 - 根据商品ID获取卡券，执行延时，确认发货，发送内容
@@ -2583,17 +2596,21 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             # 对接卡券发货前校验：最低售价 + 金额覆盖手续费和成本
             binding = delivery_card_binding(card)
             card_source, dock_record_id = binding.source, binding.dock_id
-            nodus_config = nodus_card_config(card.get('api_config')) if card['type'] == 'api' else None
-            nodus_sku = None
-            if nodus_config is not None:
+            supplier_config = supplier_card_config(card.get('api_config')) if card['type'] == 'api' else None
+            if previous_supplier and supplier_config is None:
+                return {"content": None, "delivery_configuration_changed": True,
+                        "early_break_reason": "该订单已向外部供货方发起过取码，请先核实原货源",
+                        "platform_shipping_confirmed": False}
+            supplier_sku = None
+            if supplier_config is not None:
                 try:
-                    nodus_sku = validate_nodus_sku(nodus_config)
+                    supplier_sku = validate_supplier_sku(supplier_config)
                     if card_source != 'own' or closed_order_card_only:
-                        raise CardApiConfigurationError("Nodus 取码需要已付款的订单及自有卡券")
+                        raise CardApiConfigurationError("外部供货取码需要已付款的订单及自有卡券")
                 except CardApiConfigurationError as error:
                     return {"content": None, "delivery_configuration_changed": True,
                             "early_break_reason": str(error), "platform_shipping_confirmed": False}
-            selection = DeliveryCardSelection(binding, card['type'], bool(card.get('use_no_logistics_form')), nodus_sku)
+            selection = DeliveryCardSelection(binding, card['type'], bool(card.get('use_no_logistics_form')), supplier_sku)
             if expected_selection is not None and selection != expected_selection:
                 return {"content": None, "delivery_configuration_changed": True,
                         "early_break_reason": "订单商品的卡券来源或发货模式已变更，已停止继续取卡",
@@ -2680,7 +2697,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     and (current.get('dock_record_id') or 0) == (dock_record_id or 0)
                     and (
                         card['type'] != 'api'
-                        or nodus_card_config(current.get('api_config')) == nodus_config
+                        or supplier_card_config(current.get('api_config')) == supplier_config
                     )
                     for current in current_cards
                 ):
@@ -2693,7 +2710,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         "platform_shipping_confirmed": platform_shipping_confirmed,
                     }
 
-            if rule['card_type'] == 'api' and nodus_sku is None:
+            if rule['card_type'] == 'api' and supplier_sku is None:
                 try:
                     parse_card_api_config(rule.get('api_config') or rule.get('card_api_config'))
                 except CardApiConfigurationError as error:
@@ -2726,7 +2743,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
             send_before_confirm_mode = (
                 not use_no_logistics_form
                 and not skip_confirm
-                and (nodus_sku is not None or self.is_send_before_confirm_enabled())
+                and (supplier_sku is not None or self.is_send_before_confirm_enabled())
             )
             if send_before_confirm_mode and order_id:
                 if not self.is_auto_confirm_enabled():
@@ -3515,25 +3532,50 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
     ) -> str:
         """用订单、商品和买家上下文请求 API 卡券；失败向发货流程传递 CardApiError。"""
         api_config = rule.get('api_config') or rule.get('card_api_config')
-        nodus_config = nodus_card_config(api_config)
-        if nodus_config is not None:
+        supplier_config = supplier_card_config(api_config)
+        if supplier_config is not None:
             if before_request is not None:
-                raise CardApiConfigurationError("Nodus 供货仅支持自有卡券")
+                raise CardApiConfigurationError("外部供货仅支持自有卡券")
             from common.models.xy_order import XYOrder
 
+            endpoint = supplier_endpoint(supplier_config.get("supplier_url"))
+            sku = validate_supplier_sku(supplier_config)
+            supplier_origin = {"endpoint": str(endpoint), "sku": sku}
             async with async_session_maker() as session:
-                order = (await session.execute(select(XYOrder.status, XYOrder.quantity).where(
+                order = await session.scalar(select(XYOrder).where(
                     XYOrder.order_no == order_id,
                     XYOrder.account_id == self.cookie_id,
                     XYOrder.owner_id == self.parent.user_id,
                     XYOrder.item_id == item_id,
-                ).order_by(XYOrder.id.desc()).limit(1))).one_or_none()
-            if not order or order.status not in {"pending_ship", "pending", "paid", "待发货"}:
-                raise CardApiError("Nodus 取码要求订单已付款且处于待发货状态")
-            if not 1 <= delivery_unit <= (order.quantity or 1):
-                raise CardApiError("Nodus 取码序号超出订单数量")
-            return await allocate_nodus_code(
-                sku=validate_nodus_sku(nodus_config),
+                ).order_by(XYOrder.id.desc()).limit(1).with_for_update())
+                if not order or order.status not in {"pending_ship", "pending", "paid", "待发货"}:
+                    raise CardApiError("外部供货取码要求订单已付款且处于待发货状态")
+                if not 1 <= delivery_unit <= (order.quantity or 1):
+                    raise CardApiError("取码序号超出订单数量")
+
+                stored = supplier_card_config(await session.scalar(select(CardModel.api_config).where(
+                    CardModel.id == rule.get("card_id"),
+                    CardModel.user_id == self.parent.user_id,
+                    CardModel.type == "api",
+                    CardModel.enabled.is_(True),
+                    not_deleted(CardModel),
+                )))
+                if not stored or stored.get("supplier_url") != str(endpoint) or stored.get("supplier_sku") != sku:
+                    raise CardApiConfigurationError("卡券货源已变更，请重新检查发货配置")
+                token = await read_supplier_token(session, endpoint, stored)
+                metadata = dict(order.metadata_json or {})
+                previous_source = metadata.get("supplier_fulfillment")
+                if previous_source is None:
+                    metadata["supplier_fulfillment"] = supplier_origin
+                    order.metadata_json = metadata
+                    await session.commit()
+                elif previous_source != supplier_origin:
+                    raise CardApiConfigurationError("该订单已向原货源发起过取码，请核实原货源后处理")
+
+            return await allocate_supplier_code(
+                endpoint=endpoint,
+                token=token,
+                sku=sku,
                 account_id=self.cookie_id,
                 order_id=order_id,
                 item_id=item_id,
