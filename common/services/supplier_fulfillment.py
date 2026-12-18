@@ -70,13 +70,27 @@ def _is_public_ip(address: str) -> bool:
     return ip.is_global and not (ip.is_multicast or ip.is_reserved)
 
 
-def supplier_endpoint(value: Any) -> URL:
+def is_cluster_supplier_endpoint(url: URL) -> bool:
+    """仅识别 Kubernetes Service 的完整集群 DNS 名称。"""
+    return bool(url.host and re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.svc\.cluster\.local",
+        url.host,
+    ))
+
+
+def supplier_endpoint(value: Any, *, allow_internal: bool = False) -> URL:
     try:
         url = URL(value.strip()) if isinstance(value, str) else URL()
         if (
-            url.scheme != "https" or not url.host or url.user is not None
+            not url.host or url.user is not None
             or url.query_string or url.fragment or url.port == 0
         ):
+            raise ValueError
+        if is_cluster_supplier_endpoint(url):
+            if allow_internal and url.scheme in {"http", "https"}:
+                return url
+            raise ValueError
+        if url.scheme != "https":
             raise ValueError
         try:
             ipaddress.ip_address(url.host)
@@ -86,7 +100,7 @@ def supplier_endpoint(value: Any) -> URL:
             return url
     except (ValueError, UnicodeError):
         pass
-    raise CardApiConfigurationError("请输入公网 HTTPS 取码接口地址，地址中不能包含账号、查询参数或片段")
+    raise CardApiConfigurationError("请输入公网 HTTPS 取码地址（管理员也可使用集群 Service 地址），地址不能包含账号、查询参数或片段")
 
 
 class PublicSupplierResolver(ThreadedResolver):
@@ -151,7 +165,7 @@ async def allocate_supplier_code(
         "sku": sku,
         "unit_index": unit_index,
     }
-    resolver = PublicSupplierResolver()
+    resolver = ThreadedResolver() if is_cluster_supplier_endpoint(endpoint) else PublicSupplierResolver()
     try:
         connector = aiohttp.TCPConnector(resolver=resolver)
         async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=5)) as session:
@@ -174,6 +188,14 @@ async def allocate_supplier_code(
 
 
 async def _read_supplier_code(response: aiohttp.ClientResponse) -> str:
+    data = await _read_supplier_data(response)
+    code = data.get("code")
+    if not isinstance(code, str) or not code.strip() or len(code) > 512:
+        raise CardApiError("取码响应需返回 1–512 个字符的卡密")
+    return code
+
+
+async def _read_supplier_data(response: aiohttp.ClientResponse) -> dict:
     try:
         body = await response.content.readexactly(16_385)
     except asyncio.IncompleteReadError as error:
@@ -181,9 +203,32 @@ async def _read_supplier_code(response: aiohttp.ClientResponse) -> str:
     if len(body) > 16_384:
         raise CardApiError("取码响应超过 16 KiB")
     try:
-        code = json.loads(body)["data"]["code"]
+        data = json.loads(body)["data"]
+        if not isinstance(data, dict):
+            raise ValueError
     except (ValueError, KeyError, TypeError):
-        raise CardApiError("取码响应格式无效") from None
-    if not isinstance(code, str) or not code.strip() or len(code) > 512:
-        raise CardApiError("取码响应需返回 1–512 个字符的卡密")
-    return code
+        raise CardApiError("货源响应格式无效") from None
+    return data
+
+
+async def query_supplier_stock(endpoint: URL, token: str, account_id: str, sku: str) -> int:
+    resolver = ThreadedResolver() if is_cluster_supplier_endpoint(endpoint) else PublicSupplierResolver()
+    try:
+        async with aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(resolver=resolver), timeout=aiohttp.ClientTimeout(total=5),
+        ) as session:
+            async with session.get(
+                endpoint, params={"account_id": account_id, "sku": sku},
+                headers={"Authorization": f"Bearer {token}"}, allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise CardApiError(f"库存查询失败（HTTP {response.status}）")
+                data = await _read_supplier_data(response)
+                available = data.get("available")
+                if type(available) is not int or available < 0 or data.get("sku") != sku:
+                    raise CardApiError("货源库存响应无效")
+                return available
+    except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+        raise CardApiError("货源连接失败或超时") from error
+    finally:
+        await resolver.close()

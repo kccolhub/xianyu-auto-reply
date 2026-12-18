@@ -52,12 +52,15 @@ from common.services.card_consumption_errors import CardConsumptionConfiguration
 from common.services.agent_delivery_settlement import AgentSettlementCommitUncertainError, settle_agent_deliveries
 from common.services.supplier_fulfillment import (
     allocate_supplier_code,
+    is_cluster_supplier_endpoint,
     read_supplier_token,
     require_supplier,
     supplier_card_config,
     supplier_endpoint,
     validate_supplier_sku,
 )
+from common.models.user import User, UserRole
+from yarl import URL
 from common.services.order_delivery_result import has_incomplete_delivery
 from common.services.order_service import OrderDetailService, OrderService
 from common.services.settlement_service import SettlementService
@@ -3563,7 +3566,11 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 if not stored or stored.get("supplier_id") != supplier_id or stored.get("supplier_sku") != sku:
                     raise CardApiConfigurationError("卡券货源已变更，请重新检查发货配置")
                 supplier = await require_supplier(session, self.parent.user_id, supplier_id)
-                endpoint = supplier_endpoint(supplier.endpoint)
+                allow_internal = False
+                if is_cluster_supplier_endpoint(URL(supplier.endpoint)):
+                    role = await session.scalar(select(User.role).where(User.id == self.parent.user_id))
+                    allow_internal = role == UserRole.ADMIN
+                endpoint = supplier_endpoint(supplier.endpoint, allow_internal=allow_internal)
                 token = await read_supplier_token(session, endpoint, supplier.token_ciphertext)
                 supplier_origin = {"supplier_id": supplier.id, "endpoint": str(endpoint), "sku": sku}
                 metadata = dict(order.metadata_json or {})

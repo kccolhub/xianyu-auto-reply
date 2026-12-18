@@ -1,5 +1,5 @@
 """管理当前用户的外部货源连接及凭证。"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import deps
 from common.models.external_supplier import ExternalSupplier
 from common.models.user import User
-from common.services.card_api import CardApiConfigurationError
-from common.services.supplier_fulfillment import require_supplier, store_supplier_token, supplier_endpoint
+from common.services.card_api import CardApiConfigurationError, CardApiError
+from common.services.supplier_fulfillment import query_supplier_stock, read_supplier_token, require_supplier, store_supplier_token, supplier_endpoint
+from common.utils.auth_scope import is_admin_user
 
 router = APIRouter(prefix="/external-suppliers", tags=["外部货源"])
 
@@ -36,12 +37,12 @@ def _view(supplier: ExternalSupplier) -> SupplierView:
     )
 
 
-async def _save(session: AsyncSession, supplier: ExternalSupplier, request: SupplierInput) -> SupplierView:
+async def _save(session: AsyncSession, supplier: ExternalSupplier, request: SupplierInput, *, allow_internal: bool) -> SupplierView:
     name = request.name.strip()
     if not name:
         raise HTTPException(400, "请输入货源名称")
     try:
-        endpoint = supplier_endpoint(request.endpoint)
+        endpoint = supplier_endpoint(request.endpoint, allow_internal=allow_internal)
         token = request.token.get_secret_value().strip() if request.token else ""
         if token:
             supplier.token_ciphertext = await store_supplier_token(session, endpoint, token)
@@ -79,7 +80,7 @@ async def create_supplier(
     user: User = Depends(deps.get_current_active_user),
     session: AsyncSession = Depends(deps.get_db_session),
 ):
-    return await _save(session, ExternalSupplier(user_id=user.id), request)
+    return await _save(session, ExternalSupplier(user_id=user.id), request, allow_internal=is_admin_user(user))
 
 
 @router.put("/{supplier_id}", response_model=SupplierView)
@@ -93,4 +94,26 @@ async def update_supplier(
         supplier = await require_supplier(session, user.id, supplier_id, enabled=False, lock=True)
     except CardApiConfigurationError as error:
         raise HTTPException(404, str(error)) from error
-    return await _save(session, supplier, request)
+    return await _save(session, supplier, request, allow_internal=is_admin_user(user))
+
+
+@router.get("/{supplier_id}/stock")
+async def get_supplier_stock(
+    supplier_id: int,
+    account_id: str = Query(min_length=1, max_length=64),
+    sku: str = Query(min_length=1, max_length=128),
+    user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    try:
+        supplier = await require_supplier(session, user.id, supplier_id)
+        endpoint = supplier_endpoint(supplier.endpoint, allow_internal=is_admin_user(user))
+        token = await read_supplier_token(session, endpoint, supplier.token_ciphertext)
+    except CardApiConfigurationError as error:
+        raise HTTPException(400, str(error)) from error
+    await session.rollback()  # 释放数据库连接后调用外部接口。
+    try:
+        available = await query_supplier_stock(endpoint, token, account_id, sku)
+    except CardApiError as error:
+        raise HTTPException(502, str(error)) from error
+    return {"sku": sku, "available": available}
