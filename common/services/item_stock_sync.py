@@ -22,8 +22,6 @@ from common.services.supplier_fulfillment import (
     query_supplier_stock, read_supplier_token, require_supplier,
     supplier_card_config, supplier_endpoint, validate_supplier_sku,
 )
-from common.services.xianyu_item_edit_mapper import map_edit_detail_to_form
-from common.services.xianyu_item_edit_service import fetch_seller_item_snapshot, submit_seller_item_snapshot
 from common.services.xianyu_seller_item_client import update_seller_item_price
 
 DEFAULT_INTERVAL_SECONDS = 600
@@ -102,6 +100,9 @@ async def _supplier_for_row(session, item, row: dict, *, allow_internal: bool):
 
 
 async def _verify_and_sync(session, item, account, config) -> str:
+    # 仅执行库存同步时读取编辑详情快照；发货服务只需调度函数，无需加载发布依赖。
+    from common.services.xianyu_item_edit_service import fetch_seller_item_snapshot
+
     args = {"account_id": account.account_id, "item_id": item.item_id, "owner_id": item.owner_id}
     cookie, snapshot, failure = await fetch_seller_item_snapshot(cookie=account.cookie, **args)
     if failure:
@@ -142,15 +143,9 @@ async def _verify_and_sync(session, item, account, config) -> str:
     if rows[0]["sku_id"] is None and desired[0] == 0:
         raise CardApiError("单规格上游库存为零，闲鱼不支持直接设置零库存")
     if rows[0]["sku_id"] is not None and any(value == 0 for value in desired):
-        # 改价接口拒绝任何零库存；仅提交部分 SKU 会删除未提交规格。
-        # 已实测完整商品编辑可保存零库存，并保留所有其他规格。
-        form = map_edit_detail_to_form(snapshot)
-        if len(form["sku_rows"]) != len(rows):
-            raise CardApiError("平台规格不完整，无法安全编辑")
-        for form_row, quantity in zip(form["sku_rows"], desired):
-            form_row["stock"] = quantity
-        result = await submit_seller_item_snapshot(cookie=cookie, item_data=form, snapshot=snapshot, **args)
-    elif rows[0]["sku_id"] is None:
+        # 库存接口拒绝零库存且要求提交全部 SKU；完整编辑可能触发商品审核。
+        raise CardApiError("存在零库存规格，闲鱼库存接口不支持本次更新，请在闲鱼处理该规格后重试")
+    if rows[0]["sku_id"] is None:
         result = await update_seller_item_price(cookie=cookie, single={"price": float(rows[0]["price"]), "quantity": desired[0]}, **args)
     else:
         # 整个 SKU 列表必须提交，且沿用逐项平台价格。
