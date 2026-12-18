@@ -53,6 +53,7 @@ from common.services.agent_delivery_settlement import AgentSettlementCommitUncer
 from common.services.supplier_fulfillment import (
     allocate_supplier_code,
     read_supplier_token,
+    require_supplier,
     supplier_card_config,
     supplier_endpoint,
     validate_supplier_sku,
@@ -3538,9 +3539,8 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 raise CardApiConfigurationError("外部供货仅支持自有卡券")
             from common.models.xy_order import XYOrder
 
-            endpoint = supplier_endpoint(supplier_config.get("supplier_url"))
+            supplier_id = supplier_config.get("supplier_id")
             sku = validate_supplier_sku(supplier_config)
-            supplier_origin = {"endpoint": str(endpoint), "sku": sku}
             async with async_session_maker() as session:
                 order = await session.scalar(select(XYOrder).where(
                     XYOrder.order_no == order_id,
@@ -3560,9 +3560,12 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     CardModel.enabled.is_(True),
                     not_deleted(CardModel),
                 )))
-                if not stored or stored.get("supplier_url") != str(endpoint) or stored.get("supplier_sku") != sku:
+                if not stored or stored.get("supplier_id") != supplier_id or stored.get("supplier_sku") != sku:
                     raise CardApiConfigurationError("卡券货源已变更，请重新检查发货配置")
-                token = await read_supplier_token(session, endpoint, stored)
+                supplier = await require_supplier(session, self.parent.user_id, supplier_id)
+                endpoint = supplier_endpoint(supplier.endpoint)
+                token = await read_supplier_token(session, endpoint, supplier.token_ciphertext)
+                supplier_origin = {"supplier_id": supplier.id, "endpoint": str(endpoint), "sku": sku}
                 metadata = dict(order.metadata_json or {})
                 previous_source = metadata.get("supplier_fulfillment")
                 if previous_source is None:

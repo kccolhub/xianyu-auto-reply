@@ -22,6 +22,7 @@ from common.models.xy_keyword_rule import XYKeywordRule
 from common.models.xy_api_keyword_rule import XYApiKeywordRule
 from common.models.xy_order import XYOrder
 from common.models.card import Card
+from common.models.external_supplier import ExternalSupplier
 from common.models.default_reply import DefaultReply, DefaultReplyRecord
 from common.models.ai_chat_message import AIChatMessage
 from common.models.risk_control_log import XYRiskControlLog as RiskControlLog
@@ -113,6 +114,7 @@ __all__ = [
     "XYApiKeywordRule",
     "XYOrder",
     "Card",
+    "ExternalSupplier",
     "DefaultReply",
     "DefaultReplyRecord",
     "AIChatMessage",

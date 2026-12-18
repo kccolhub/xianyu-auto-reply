@@ -11,15 +11,14 @@ from common.services.card_access import CardAccess
 from common.services.card_matcher import CardMatcher
 from common.services.card_api import CardApiConfigurationError
 from common.services.supplier_fulfillment import (
-    store_supplier_token,
+    require_supplier,
     supplier_card_config,
-    supplier_endpoint,
     validate_supplier_sku,
 )
 from common.db.query_conditions import not_deleted
 
 
-async def _prepare_card_api_config(session, card_type: str, api_config: Any, is_dockable: bool, previous=None):
+async def _prepare_card_api_config(session, user_id: int, card_type: str, api_config: Any, is_dockable: bool):
     config = supplier_card_config(api_config)
     if config is None:
         return api_config
@@ -27,21 +26,11 @@ async def _prepare_card_api_config(session, card_type: str, api_config: Any, is_
         raise ValueError("外部供货仅支持自有 API 卡券")
     try:
         sku = validate_supplier_sku(config)
-        endpoint = supplier_endpoint(config.get("supplier_url"))
-        token = config.get("supplier_token")
-        if token:
-            ciphertext = await store_supplier_token(session, endpoint, token)
-        elif previous and previous.get("supplier_url") == str(endpoint):
-            ciphertext = previous.get("supplier_token_ciphertext")
-        else:
-            ciphertext = None
-        if not ciphertext:
-            raise CardApiConfigurationError("新建卡券或更换取码地址时，请填写取码 Token")
+        supplier = await require_supplier(session, user_id, config.get("supplier_id"))
         return {
             "provider": "external",
-            "supplier_url": str(endpoint),
+            "supplier_id": supplier.id,
             "supplier_sku": sku,
-            "supplier_token_ciphertext": ciphertext,
         }
     except CardApiConfigurationError as error:
         raise ValueError(str(error)) from error
@@ -139,7 +128,7 @@ class CardMutationMixin:
         Raises:
             ValueError: 卡券重复时抛出
         """
-        api_config = await _prepare_card_api_config(self.session, card_type, api_config, is_dockable)
+        api_config = await _prepare_card_api_config(self.session, user_id, card_type, api_config, is_dockable)
         if item_id:
             item_id = (await CardAccess(self.session).require_items([item_id], user_id))[0]
 
@@ -212,7 +201,7 @@ class CardMutationMixin:
         is_dockable = kwargs.get("is_dockable", card.is_dockable)
         if "api_config" in kwargs:
             kwargs["api_config"] = await _prepare_card_api_config(
-                self.session, new_type, kwargs["api_config"], is_dockable, previous=previous_supplier,
+                self.session, user_id, new_type, kwargs["api_config"], is_dockable,
             )
         elif previous_supplier and is_dockable:
             raise ValueError("外部供货仅支持自有 API 卡券")
@@ -320,7 +309,7 @@ class CardMutationMixin:
         if use_no_logistics_form and card_type != "text":
             raise ValueError("无需邮寄表单发货仅支持固定文字卡券")
 
-        api_config = await _prepare_card_api_config(self.session, card_type, api_config, is_dockable)
+        api_config = await _prepare_card_api_config(self.session, user_id, card_type, api_config, is_dockable)
         # 整组商品授权先于创建卡券，避免批量请求部分成功留下数据。
         item_ids = await CardAccess(self.session).require_items(item_ids, user_id)
 

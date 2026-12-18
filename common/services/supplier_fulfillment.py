@@ -18,6 +18,7 @@ from sqlalchemy import select
 from yarl import URL
 
 from common.models.system_setting import SystemSetting
+from common.models.external_supplier import ExternalSupplier
 from common.services.card_api import CardApiConfigurationError, CardApiError
 from common.utils.security import is_weak_jwt_secret
 
@@ -35,10 +36,24 @@ def supplier_card_config(value: Any) -> dict[str, Any] | None:
 def supplier_public_config(config: dict[str, Any]) -> dict[str, Any]:
     return {
         "provider": "external",
-        "supplier_url": config.get("supplier_url"),
+        "supplier_id": config.get("supplier_id"),
         "supplier_sku": config.get("supplier_sku"),
-        "supplier_token_configured": bool(config.get("supplier_token_ciphertext")),
     }
+
+
+async def require_supplier(session, user_id: int, supplier_id: Any, *, enabled: bool = True, lock: bool = False) -> ExternalSupplier:
+    if type(supplier_id) is not int or supplier_id <= 0:
+        raise CardApiConfigurationError("请选择外部货源")
+    statement = select(ExternalSupplier).where(
+        ExternalSupplier.id == supplier_id,
+        ExternalSupplier.user_id == user_id,
+    )
+    if lock:
+        statement = statement.with_for_update()
+    supplier = await session.scalar(statement)
+    if not supplier or (enabled and not supplier.enabled):
+        raise CardApiConfigurationError("外部货源不存在或已停用")
+    return supplier
 
 
 def validate_supplier_sku(config: dict[str, Any]) -> str:
@@ -100,8 +115,7 @@ async def store_supplier_token(session, endpoint: URL, token: str) -> str:
     return cipher.encrypt(json.dumps([str(endpoint), token]).encode()).decode("ascii")
 
 
-async def read_supplier_token(session, endpoint: URL, config: dict[str, Any]) -> str:
-    value = config.get("supplier_token_ciphertext")
+async def read_supplier_token(session, endpoint: URL, value: str) -> str:
     if not isinstance(value, str) or not value:
         raise CardApiConfigurationError("请在卡券中配置取码 Token")
     cipher = await _supplier_token_cipher(session)

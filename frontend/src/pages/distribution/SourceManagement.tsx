@@ -13,8 +13,9 @@ import { useUIStore } from '@/store/uiStore'
 import { useAuthStore } from '@/store/authStore'
 import { PageLoading } from '@/components/common/Loading'
 import { ConfirmModal } from '@/components/common/ConfirmModal'
+import { ExternalSuppliers } from './ExternalSuppliers'
 
-type TabKey = 'my-bindings' | 'bound-to-me'
+type TabKey = 'my-bindings' | 'bound-to-me' | 'external'
 
 export function SourceManagement() {
   const { addToast } = useUIStore()
@@ -142,6 +143,7 @@ export function SourceManagement() {
   }
 
   const tabs = [
+    { key: 'external' as TabKey, label: '外部货源', count: undefined },
     { key: 'my-bindings' as TabKey, label: '我的对接', count: bindings.length },
     { key: 'bound-to-me' as TabKey, label: '对接我的', count: boundUsers.length },
   ]
@@ -154,7 +156,7 @@ export function SourceManagement() {
           <h1 className="page-title">货源管理</h1>
           <p className="page-description">管理对接码绑定关系，查看供应商和分销商的对接情况</p>
         </div>
-        <div className="flex items-center gap-2">
+        {activeTab !== 'external' && <div className="flex items-center gap-2">
           <button onClick={handleRefresh} className="btn-ios-secondary">
             <RefreshCw className="w-4 h-4" />
             刷新
@@ -165,7 +167,7 @@ export function SourceManagement() {
               新增货源
             </button>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* Tab 切换 */}
@@ -186,13 +188,13 @@ export function SourceManagement() {
                 }`}
               >
                 {tab.label}
-                <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs ${
+                {tab.count !== undefined && <span className={`ml-2 px-1.5 py-0.5 rounded-full text-xs ${
                   activeTab === tab.key
                     ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
                     : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
                 }`}>
                   {tab.count}
-                </span>
+                </span>}
               </button>
             ))}
           </div>
@@ -200,6 +202,7 @@ export function SourceManagement() {
 
         {/* 表格主体：横向 + 纵向滚动，粘性表头 */}
         <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-visible">
+          {activeTab === 'external' && <ExternalSuppliers />}
           {/* 我的对接 Tab */}
           {activeTab === 'my-bindings' && (
             loading ? (

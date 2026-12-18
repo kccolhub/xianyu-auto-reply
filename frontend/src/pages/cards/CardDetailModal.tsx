@@ -4,7 +4,9 @@
  * 功能：以只读方式展示卡券的详细信息
  */
 import { X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import type { CardData } from '@/api/cards'
+import { listExternalSuppliers } from '@/api/externalSuppliers'
 
 // 卡券类型标签
 const cardTypeLabels: Record<string, string> = {
@@ -38,6 +40,14 @@ function DetailRow({ label, value, multiline }: { label: string; value: string; 
 }
 
 export function CardDetailModal({ card, onClose, zIndex = 60 }: CardDetailModalProps) {
+  const [supplierName, setSupplierName] = useState('')
+  const supplierId = card.api_config?.supplier_id
+  useEffect(() => {
+    setSupplierName('')
+    if (supplierId) listExternalSuppliers().then(suppliers => {
+      setSupplierName(suppliers.find(supplier => supplier.id === supplierId)?.name || '')
+    }).catch(() => {})
+  }, [supplierId])
   return (
     <div className="modal-overlay" style={{ zIndex }}>
       <div className="modal-content max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -101,8 +111,7 @@ export function CardDetailModal({ card, onClose, zIndex = 60 }: CardDetailModalP
               {card.api_config.provider ? (
                 <>
                   <DetailRow label="供货方式" value="外部货源" />
-                  <DetailRow label="取码接口地址" value={card.api_config.supplier_url || '-'} />
-                  <DetailRow label="取码 Token" value={card.api_config.supplier_token_configured ? '已配置' : '待配置'} />
+                  <DetailRow label="供货方" value={supplierName || (supplierId ? `#${supplierId}` : '待绑定')} />
                   <DetailRow label="货源 SKU" value={card.api_config.supplier_sku || '-'} />
                 </>
               ) : (

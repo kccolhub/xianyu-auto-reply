@@ -45,10 +45,9 @@ class AccountCardImportMixin:
             imported_supplier = supplier_card_config(api_config)
             if imported_supplier is not None:
                 public_config = supplier_public_config(imported_supplier)
-                public_config.pop("supplier_token_configured")
                 previous_supplier = supplier_card_config(existing.api_config) if existing else None
-                if previous_supplier and previous_supplier.get("supplier_url") == public_config["supplier_url"]:
-                    public_config["supplier_token_ciphertext"] = previous_supplier.get("supplier_token_ciphertext")
+                # 货源 ID 只在本库有效，导入新卡券后须重新绑定，避免误用其他货源的库存。
+                public_config["supplier_id"] = previous_supplier.get("supplier_id") if previous_supplier else None
                 api_config = json.dumps(public_config, ensure_ascii=False)
 
             if existing:

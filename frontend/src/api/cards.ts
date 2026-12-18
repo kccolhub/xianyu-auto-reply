@@ -52,9 +52,7 @@ export interface CardData {
   api_config?: {
     provider?: 'external' | 'nodus'
     supplier_sku?: string
-    supplier_url?: string
-    supplier_token?: string
-    supplier_token_configured?: boolean
+    supplier_id?: number
     url?: string
     method?: string
     timeout?: number
