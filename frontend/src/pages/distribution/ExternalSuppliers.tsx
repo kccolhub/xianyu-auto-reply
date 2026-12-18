@@ -11,7 +11,7 @@ export function ExternalSuppliers() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState<{ id?: number; name: string; endpoint: string; token: string; enabled: boolean; originalEndpoint?: string } | null>(null)
-  const [stockCheck, setStockCheck] = useState<{ supplierId: number; name: string; accountId: string; sku: string; available?: number } | null>(null)
+  const [stockCheck, setStockCheck] = useState<{ supplierId: number; name: string; sku: string; available?: number } | null>(null)
   const [checkingStock, setCheckingStock] = useState(false)
 
   async function load() {
@@ -52,7 +52,7 @@ export function ExternalSuppliers() {
     const request = stockCheck
     setStockCheck({ ...request, available: undefined })
     try {
-      const result = await getExternalStock(request.supplierId, request.accountId.trim(), request.sku.trim())
+      const result = await getExternalStock(request.supplierId, request.sku.trim())
       setStockCheck({ ...request, available: result.available })
     } catch (error) {
       addToast({ type: 'error', message: getApiErrorMessage(error, '库存查询失败') })
@@ -94,9 +94,6 @@ export function ExternalSuppliers() {
       {stockCheck && (
         <form onSubmit={checkStock} className="border rounded-lg border-slate-200 dark:border-slate-700 p-4 space-y-3">
           <h2 className="font-medium">{stockCheck.name} · 查询库存</h2>
-          <label className="input-label block">闲鱼账号 ID
-            <input required disabled={checkingStock} className="input-ios" value={stockCheck.accountId} onChange={e => setStockCheck({ ...stockCheck, accountId: e.target.value, available: undefined })} />
-          </label>
           <label className="input-label block">货源 SKU
             <input required disabled={checkingStock} className="input-ios" value={stockCheck.sku} onChange={e => setStockCheck({ ...stockCheck, sku: e.target.value, available: undefined })} />
           </label>
@@ -119,7 +116,7 @@ export function ExternalSuppliers() {
                 <td className="break-all">{supplier.endpoint}</td>
                 <td>{supplier.token_configured ? '已配置' : '待配置'}</td>
                 <td>{supplier.enabled ? '启用' : '停用'}</td>
-                <td><div className="flex gap-2"><button className="btn-ios-secondary" onClick={() => setForm({ id: supplier.id, name: supplier.name, endpoint: supplier.endpoint, originalEndpoint: supplier.endpoint, enabled: supplier.enabled, token: '' })}><Pencil className="w-4 h-4" />编辑</button><button className="btn-ios-secondary" disabled={!supplier.enabled || checkingStock} onClick={() => setStockCheck({ supplierId: supplier.id, name: supplier.name, accountId: '', sku: '' })}>查询库存</button></div></td>
+                <td><div className="flex gap-2"><button className="btn-ios-secondary" onClick={() => setForm({ id: supplier.id, name: supplier.name, endpoint: supplier.endpoint, originalEndpoint: supplier.endpoint, enabled: supplier.enabled, token: '' })}><Pencil className="w-4 h-4" />编辑</button><button className="btn-ios-secondary" disabled={!supplier.enabled || checkingStock} onClick={() => setStockCheck({ supplierId: supplier.id, name: supplier.name, sku: '' })}>查询库存</button></div></td>
               </tr>
             ))}</tbody>
           </table>

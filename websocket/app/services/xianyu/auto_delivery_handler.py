@@ -3588,7 +3588,6 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 sku=sku,
                 account_id=self.cookie_id,
                 order_id=order_id,
-                item_id=item_id,
                 unit_index=delivery_unit,
             )
         config = parse_card_api_config(api_config)

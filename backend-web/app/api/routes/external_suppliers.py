@@ -100,7 +100,6 @@ async def update_supplier(
 @router.get("/{supplier_id}/stock")
 async def get_supplier_stock(
     supplier_id: int,
-    account_id: str = Query(min_length=1, max_length=64),
     sku: str = Query(min_length=1, max_length=128),
     user: User = Depends(deps.get_current_active_user),
     session: AsyncSession = Depends(deps.get_db_session),
@@ -113,7 +112,7 @@ async def get_supplier_stock(
         raise HTTPException(400, str(error)) from error
     await session.rollback()  # 释放数据库连接后调用外部接口。
     try:
-        available = await query_supplier_stock(endpoint, token, account_id, sku)
+        available = await query_supplier_stock(endpoint, token, sku)
     except CardApiError as error:
         raise HTTPException(502, str(error)) from error
     return {"sku": sku, "available": available}

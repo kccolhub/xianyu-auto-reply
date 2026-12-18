@@ -149,7 +149,6 @@ async def allocate_supplier_code(
     sku: str,
     account_id: str,
     order_id: str,
-    item_id: str,
     unit_index: int,
 ) -> str:
     allocation = json.dumps(["xianyu", account_id, order_id, unit_index], separators=(",", ":"))
@@ -157,14 +156,7 @@ async def allocate_supplier_code(
         "Authorization": f"Bearer {token}",
         "Idempotency-Key": hashlib.sha256(allocation.encode()).hexdigest(),
     }
-    payload = {
-        "channel": "xianyu",
-        "account_id": account_id,
-        "order_id": order_id,
-        "item_id": item_id,
-        "sku": sku,
-        "unit_index": unit_index,
-    }
+    payload = {"sku": sku}
     resolver = ThreadedResolver() if is_cluster_supplier_endpoint(endpoint) else PublicSupplierResolver()
     try:
         connector = aiohttp.TCPConnector(resolver=resolver)
@@ -211,14 +203,14 @@ async def _read_supplier_data(response: aiohttp.ClientResponse) -> dict:
     return data
 
 
-async def query_supplier_stock(endpoint: URL, token: str, account_id: str, sku: str) -> int:
+async def query_supplier_stock(endpoint: URL, token: str, sku: str) -> int:
     resolver = ThreadedResolver() if is_cluster_supplier_endpoint(endpoint) else PublicSupplierResolver()
     try:
         async with aiohttp.ClientSession(
             connector=aiohttp.TCPConnector(resolver=resolver), timeout=aiohttp.ClientTimeout(total=5),
         ) as session:
             async with session.get(
-                endpoint, params={"account_id": account_id, "sku": sku},
+                endpoint, params={"sku": sku},
                 headers={"Authorization": f"Bearer {token}"}, allow_redirects=False,
             ) as response:
                 if response.status != 200:
