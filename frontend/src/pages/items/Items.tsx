@@ -7,6 +7,7 @@ import { batchClearItemRelations } from '@/api/cards'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { ItemCardRelationModal } from './ItemCardRelationModal'
 import SellerItemEditModal from './SellerItemEditModal'
+import ItemStockSyncModal from './ItemStockSyncModal'
 import { useUIStore } from '@/store/uiStore'
 import { PageLoading } from '@/components/common/Loading'
 import { useAuthStore } from '@/store/authStore'
@@ -68,6 +69,7 @@ export function Items() {
 
   // 规格明细弹窗状态（鱼小铺多规格商品）
   const [skuDetailItem, setSkuDetailItem] = useState<Item | null>(null)
+  const [stockSyncItem, setStockSyncItem] = useState<Item | null>(null)
 
   // 改价弹窗状态（仅鱼小铺商品）
   const [priceModalItem, setPriceModalItem] = useState<Item | null>(null)
@@ -1707,6 +1709,11 @@ export function Items() {
                             <Tag className="w-4 h-4 text-amber-500" />
                           </button>
                         )}
+                        {item.is_seller_item && item.cookie_id && (
+                          <button onClick={() => setStockSyncItem(item)} className="table-action-btn hover:!bg-blue-50" title="库存同步" aria-label="库存同步">
+                            <RefreshCw className="w-4 h-4 text-blue-500" />
+                          </button>
+                        )}
                         <button
                           onClick={() => setDeleteItemConfirm({ open: true, item })}
                           className="table-action-btn hover:!bg-red-50"
@@ -2061,6 +2068,10 @@ export function Items() {
       )}
 
       {/* 鱼小铺商品编辑弹窗：界面同单品发布，保存后直接同步到闲鱼平台 */}
+      {stockSyncItem && (
+        <ItemStockSyncModal item={stockSyncItem} onClose={() => setStockSyncItem(null)} onSynced={loadItems} />
+      )}
+
       {sellerEditingItem && (
         <SellerItemEditModal
           cookieId={sellerEditingItem.cookie_id}

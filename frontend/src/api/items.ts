@@ -400,3 +400,24 @@ export const batchSaveItemAiPrompt = (
 ): Promise<ApiResponse> => {
   return post(`${ITEM_PREFIX}/${cookieId}/batch-ai-prompt`, data)
 }
+
+export interface ItemStockSyncSettings {
+  enabled: boolean
+  interval_seconds: number
+  max_stock: number | null
+}
+
+export interface ItemStockSyncConfig extends ItemStockSyncSettings {
+  last_run_at: string | null
+  last_status: string | null
+  last_message: string | null
+}
+
+export const getItemStockSync = (cookieId: string, itemId: string) =>
+  get<ItemStockSyncConfig>(`${ITEM_PREFIX}/${cookieId}/${itemId}/stock-sync`)
+
+export const saveItemStockSync = (cookieId: string, itemId: string, settings: ItemStockSyncSettings) =>
+  put<ItemStockSyncConfig>(`${ITEM_PREFIX}/${cookieId}/${itemId}/stock-sync`, settings)
+
+export const runItemStockSync = (cookieId: string, itemId: string) =>
+  post<ApiResponse>(`${ITEM_PREFIX}/${cookieId}/${itemId}/stock-sync/run`, {}, { timeout: 120000 })

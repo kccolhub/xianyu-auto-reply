@@ -5,9 +5,17 @@ from typing import Any, Awaitable, Callable, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel, Field
+from datetime import timedelta
 
 from app.api import deps
 from common.models.user import User
+from common.models.xy_catalog_item import XYCatalogItem
+from common.models.item_stock_sync import ItemStockSync
+from common.services.item_stock_sync import (
+    DEFAULT_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS, MAX_STOCK,
+    get_or_create_stock_sync, run_stock_sync, serialize_stock_sync, utc_now,
+)
 from common.schemas.common import ApiResponse
 from common.utils.auth_scope import resolve_owner_scope
 from common.utils.default_reply_api import validate_api_url, normalize_api_timeout
@@ -794,6 +802,67 @@ async def update_item_multi_spec(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="商品不存在")
     status_text = "开启" if is_multi_spec else "关闭"
     return ApiResponse(success=True, message=f"商品多规格状态已{status_text}")
+
+
+class ItemStockSyncSettings(BaseModel):
+    enabled: bool = False
+    interval_seconds: int = Field(default=DEFAULT_INTERVAL_SECONDS, ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS)
+    max_stock: int | None = Field(default=None, ge=1, le=MAX_STOCK)
+
+
+async def _stock_sync_item(session, account_service, user, cookie_id, item_id):
+    owner_id, _ = resolve_owner_scope(user)
+    account = await account_service.get_account_for_user(owner_id, cookie_id)
+    if not account:
+        raise HTTPException(404, "账号不存在")
+    item = await session.scalar(select(XYCatalogItem).where(
+        XYCatalogItem.account_pk == account.id, XYCatalogItem.owner_id == account.owner_id,
+        XYCatalogItem.item_id == item_id,
+    ))
+    if item is None:
+        raise HTTPException(404, "商品不存在")
+    return item
+
+
+@items_router.get("/{cookie_id}/{item_id}/stock-sync")
+async def get_item_stock_sync(
+    cookie_id: str, item_id: str,
+    current_user: User = Depends(deps.get_current_active_user),
+    account_service: AccountService = Depends(deps.get_account_service),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    item = await _stock_sync_item(session, account_service, current_user, cookie_id, item_id)
+    return serialize_stock_sync(await session.get(ItemStockSync, item.id))
+
+
+@items_router.put("/{cookie_id}/{item_id}/stock-sync")
+async def update_item_stock_sync(
+    cookie_id: str, item_id: str, payload: ItemStockSyncSettings,
+    current_user: User = Depends(deps.get_current_active_user),
+    account_service: AccountService = Depends(deps.get_account_service),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    item = await _stock_sync_item(session, account_service, current_user, cookie_id, item_id)
+    config = await get_or_create_stock_sync(session, item.id)
+    config.enabled = payload.enabled
+    config.interval_seconds = payload.interval_seconds
+    config.max_stock = payload.max_stock
+    config.next_run_at = utc_now() + timedelta(seconds=payload.interval_seconds) if payload.enabled else None
+    await session.commit()
+    return serialize_stock_sync(config)
+
+
+@items_router.post("/{cookie_id}/{item_id}/stock-sync/run")
+async def run_item_stock_sync(
+    cookie_id: str, item_id: str,
+    current_user: User = Depends(deps.get_current_active_user),
+    account_service: AccountService = Depends(deps.get_account_service),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    item = await _stock_sync_item(session, account_service, current_user, cookie_id, item_id)
+    item_pk = item.id
+    await session.rollback()
+    return await run_stock_sync(item_pk, manual=True)
 
 
 @items_router.put("/{cookie_id}/{item_id}/price", response_model=ApiResponse)

@@ -2256,6 +2256,8 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                             order_id=order_id,
                         )
 
+                from common.services.item_stock_sync import schedule_stock_sync_after_delivery
+                await schedule_stock_sync_after_delivery(self.parent.user_id, self.cookie_id, item_id)
                 logger.info(f'[{msg_time}] 【{self.cookie_id}】自动发货处理完成: {lock_key}')
             
             finally:
