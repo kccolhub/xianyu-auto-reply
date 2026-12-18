@@ -12,6 +12,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiConfigurationError, parse_card_api_config
 from common.services.card_delivery_content import consume_batch_data
 from common.services.card_matcher import CardMatcher
+from common.services.supplier_fulfillment import supplier_card_config, validate_supplier_sku
 from common.services.order_delivery_result import read_delivery_result
 from common.db.query_conditions import not_deleted
 
@@ -67,7 +68,13 @@ async def load_authorized_delivery_card(
         raise CardAccessError("卡券类型或无需邮寄表单设置已变更，已停止发货，请重新检查配置")
     if card.type == "api":
         try:
-            parse_card_api_config(card.api_config)
+            supplier_config = supplier_card_config(card.api_config)
+            if supplier_config is None:
+                parse_card_api_config(card.api_config)
+            elif source == "own":
+                validate_supplier_sku(supplier_config)
+            else:
+                raise CardApiConfigurationError("外部供货仅支持自有卡券")
         except CardApiConfigurationError as exc:
             raise CardAccessError(str(exc)) from exc
     return card, source, dock_id

@@ -1,6 +1,8 @@
 """账号 Excel 卡券导入：先整组校验来源和商品归属，只刷新，事务由导入入口统一提交。"""
 from __future__ import annotations
 
+import json
+
 from loguru import logger
 from sqlalchemy import select
 
@@ -9,6 +11,7 @@ from common.models.card import Card
 from common.models.card_item_relation import CardItemRelation
 from common.services.card_access import CardAccess, CardAccessError, preserved_card_item_ids
 from common.services.card_matcher import CardMatcher
+from common.services.supplier_fulfillment import supplier_card_config, supplier_public_config
 from common.db.query_conditions import not_deleted
 
 
@@ -38,6 +41,14 @@ class AccountCardImportMixin:
 
             result = await self.session.execute(stmt)
             existing = result.scalars().first()
+            api_config = _parse_str(row.get("API配置")) or None
+            imported_supplier = supplier_card_config(api_config)
+            if imported_supplier is not None:
+                public_config = supplier_public_config(imported_supplier)
+                previous_supplier = supplier_card_config(existing.api_config) if existing else None
+                # 货源 ID 只在本库有效，导入新卡券后须重新绑定，避免误用其他货源的库存。
+                public_config["supplier_id"] = previous_supplier.get("supplier_id") if previous_supplier else None
+                api_config = json.dumps(public_config, ensure_ascii=False)
 
             if existing:
                 existing.type = card_type
@@ -46,7 +57,7 @@ class AccountCardImportMixin:
                 existing.is_multi_spec = _parse_bool(row.get("多规格"))
                 existing.spec_name = _parse_str(row.get("规格名")) or existing.spec_name
                 existing.spec_value = spec_value or existing.spec_value
-                existing.api_config = _parse_str(row.get("API配置")) or existing.api_config
+                existing.api_config = api_config or existing.api_config
                 existing.text_content = _parse_str(row.get("文本内容")) or existing.text_content
                 existing.data_content = _parse_str(row.get("数据内容")) or existing.data_content
                 existing.image_url = _parse_str(row.get("图片URL")) or existing.image_url
@@ -63,7 +74,7 @@ class AccountCardImportMixin:
                     is_multi_spec=_parse_bool(row.get("多规格")),
                     spec_name=_parse_str(row.get("规格名")) or None,
                     spec_value=spec_value or None,
-                    api_config=_parse_str(row.get("API配置")) or None,
+                    api_config=api_config,
                     text_content=_parse_str(row.get("文本内容")) or None,
                     data_content=_parse_str(row.get("数据内容")) or None,
                     image_url=_parse_str(row.get("图片URL")) or None,

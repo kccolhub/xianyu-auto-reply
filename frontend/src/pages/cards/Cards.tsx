@@ -21,6 +21,7 @@ import { ConfirmModal } from '@/components/common/ConfirmModal'
 import { CardDetailModal } from './CardDetailModal'
 import { CardFormModal, cardToFormData, cardToCopyFormData, emptyCardFormData } from './CardFormModal'
 import { CardItemRelationModal } from './CardItemRelationModal'
+import { CardStockSyncModal } from './CardStockSyncModal'
 import { getApiErrorMessage } from '@/utils/apiError'
 
 // 卡券类型标签（与发货配置一致）
@@ -66,6 +67,7 @@ export function Cards() {
 
   // 关联商品弹窗
   const [relationCard, setRelationCard] = useState<CardData | null>(null)
+  const [stockSyncCard, setStockSyncCard] = useState<CardData | null>(null)
   const [relationReadonly, setRelationReadonly] = useState(false)
 
   // 分页状态
@@ -401,7 +403,9 @@ export function Cards() {
                           <code className="text-xs bg-gray-100 dark:bg-gray-800 px-2 py-1 rounded truncate block max-w-[220px]">
                             {card.type === 'text' && (card.text_content || '-')}
                             {card.type === 'data' && (card.data_content ? `剩余 ${card.data_content.split('\n').filter((line: string) => line.trim()).length} 条` : '-')}
-                            {card.type === 'api' && (card.api_config?.url || '-')}
+                            {card.type === 'api' && (card.api_config?.provider
+                              ? `外部货源 · ${card.api_config.supplier_sku}`
+                              : (card.api_config?.url || '-'))}
                             {!['text', 'data', 'api', 'image'].includes(card.type) && '-'}
                           </code>
                         )}
@@ -496,6 +500,11 @@ export function Cards() {
                           >
                             <Link className="w-4 h-4 text-green-500" />
                           </button>
+                          {card.type === 'api' && card.api_config?.provider && card.enabled && (
+                            <button onClick={() => setStockSyncCard(card)} className="table-action-btn hover:!bg-blue-50" title="同步关联商品库存" aria-label="同步关联商品库存">
+                              <RefreshCw className="w-4 h-4 text-blue-500" />
+                            </button>
+                          )}
                           <button
                             onClick={() => handleToggleEnabled(card)}
                             className="table-action-btn hover:!bg-blue-50"
@@ -565,6 +574,7 @@ export function Cards() {
       </div>
 
       {/* 关联商品弹窗 */}
+      {stockSyncCard && <CardStockSyncModal card={stockSyncCard} onClose={() => setStockSyncCard(null)} />}
       {relationCard && (
         <CardItemRelationModal
           cardId={relationCard.id!}

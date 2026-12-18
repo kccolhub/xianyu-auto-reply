@@ -886,7 +886,7 @@ class XianyuAsync:
                                                         return
                                                     logger.info(f"【{self.cookie_id}】重发货触发: 检测到小刀订单，先调用免拼接口: order_id={order_no}, buyer_id={order_buyer_id}")
                                                     freeshipping_result = await self.auto_delivery_handler.auto_freeshipping(
-                                                        order_no, order_item_id, order_buyer_id
+                                                        order_no, order_item_id, order_buyer_id, before_auto_delivery=True,
                                                     )
                                                     if (freeshipping_result or {}).get('dock_binding_blocked'):
                                                         await self.auto_delivery_handler._update_delivery_fail_reason(
@@ -909,6 +909,8 @@ class XianyuAsync:
                                                             self.auto_delivery_handler.mark_delivery_sent(order_no)
                                                             return
                                                         logger.info(f"【{self.cookie_id}】重发货触发: 免拼发货成功，继续自动发货流程")
+                                                    elif (freeshipping_result or {}).get('deferred_supplier_freeshipping'):
+                                                        pre_check['deferred_supplier_freeshipping'] = True
                                                     else:
                                                         error_msg = freeshipping_result.get('error', '未知错误') if freeshipping_result else '未知错误'
                                                         logger.warning(f"【{self.cookie_id}】重发货触发: 免拼发货失败: {error_msg}，继续尝试自动发货")
@@ -1664,13 +1666,16 @@ class XianyuAsync:
                                     )
                                     return
                                 freeshipping_result = await self.auto_delivery_handler.auto_freeshipping(
-                                    order_id, item_id, send_user_id
+                                    order_id, item_id, send_user_id, before_auto_delivery=True,
                                 )
                                 if (freeshipping_result or {}).get('dock_binding_blocked'):
                                     await self.auto_delivery_handler._update_delivery_fail_reason(
                                         order_id, freeshipping_result['error'],
                                     )
                                     return
+
+                                if (freeshipping_result or {}).get('deferred_supplier_freeshipping'):
+                                    pre_check['deferred_supplier_freeshipping'] = True
 
                                 # 检查是否是"已发货成功"的响应
                                 if freeshipping_result and freeshipping_result.get('success'):
@@ -2122,7 +2127,7 @@ class XianyuAsync:
 
             send_future = self._lwp_responses.register(websocket, mid)
             await websocket.send(msg_str)
-            logger.info(f"【{self.cookie_id}】发送消息成功: {content[:50]}...")
+            logger.info(f"【{self.cookie_id}】发送消息成功: mid={mid}")
             return {
                 "success": True,
                 "mode": "text",

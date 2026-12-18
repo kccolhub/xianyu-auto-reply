@@ -50,8 +50,11 @@ export interface CardData {
   spec_name?: string
   spec_value?: string
   api_config?: {
-    url: string
-    method: string
+    provider?: 'external' | 'nodus'
+    supplier_sku?: string
+    supplier_id?: number
+    url?: string
+    method?: string
     timeout?: number
     headers?: string
     params?: string
@@ -229,3 +232,17 @@ export const updateItemCards = (
 export const batchClearItemRelations = (itemIds: string[]): Promise<ApiResponse> => {
   return cardResponse(post(`${CARD_PREFIX}/batch-clear-item-relations`, { item_ids: itemIds }))
 }
+
+export interface CardStockSyncItem {
+  item_id: string
+  account_id: string
+  title: string
+  enabled: boolean
+  last_status: string | null
+  last_run_at: string | null
+  last_message: string | null
+}
+export const getCardStockSync = (id: number) =>
+  cardData<{ items: CardStockSyncItem[] }>(get(`${CARD_PREFIX}/${id}/stock-sync`))
+export const queueCardStockSync = (id: number) =>
+  cardData<{ items: CardStockSyncItem[]; scheduled: number }>(post(`${CARD_PREFIX}/${id}/stock-sync`, {}))

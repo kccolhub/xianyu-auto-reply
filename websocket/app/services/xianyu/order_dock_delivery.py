@@ -41,6 +41,7 @@ class DeliveryCardSelection(NamedTuple):
     binding: DeliveryCardBinding
     card_type: str
     use_no_logistics_form: bool
+    supplier_sku: str | None = None
 
 
 class DockDeliveryBlocked(CardAccessError):

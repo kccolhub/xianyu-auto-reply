@@ -26,6 +26,7 @@ from common.models.default_reply import DefaultReply
 from common.models.xy_catalog_item import XYCatalogItem
 from common.models.confirm_receipt_message import ConfirmReceiptMessage
 from common.models.auto_rate_config import AutoRateConfig
+from common.services.supplier_fulfillment import supplier_card_config, supplier_public_config
 from common.db.query_conditions import not_deleted
 
 
@@ -285,10 +286,14 @@ class AccountExportService:
         ]
         rows = []
         for card in cards:
+            supplier = supplier_card_config(card.api_config)
+            api_config = card.api_config
+            if supplier is not None:
+                api_config = json.dumps(supplier_public_config(supplier), ensure_ascii=False)
             rows.append([
                 card.name, card.type, card.enabled, card.delay_seconds,
                 card.is_multi_spec, card.spec_name, card.spec_value,
-                card.api_config, card.text_content, card.data_content,
+                api_config, card.text_content, card.data_content,
                 card.image_url, card.image_urls,
             ])
         _write_sheet(wb, "卡券", headers, rows)

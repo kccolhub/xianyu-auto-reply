@@ -5,6 +5,7 @@ import json
 from typing import Any, Dict
 
 from common.models.card import Card
+from common.services.supplier_fulfillment import supplier_card_config, supplier_public_config
 from common.utils.time_utils import safe_isoformat
 
 
@@ -54,6 +55,9 @@ class CardSerializationMixin:
                 api_config = json.loads(card.api_config)
             except json.JSONDecodeError:
                 api_config = card.api_config
+        supplier = supplier_card_config(api_config)
+        if supplier is not None:
+            api_config = supplier_public_config(supplier)
         image_urls = None
         if card.image_urls:
             try:

@@ -14,6 +14,7 @@ import asyncio
 from typing import Optional
 
 from loguru import logger
+from common.services.item_stock_sync import stock_sync_loop
 
 from app.services.scheduled_task_service import (
     TASK_CODE_API_COOKIE_RENEW,
@@ -108,6 +109,7 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         self._fetch_pending_orders_task_handle: Optional[asyncio.Task] = None
         self._fetch_refund_orders_task_handle: Optional[asyncio.Task] = None
         self._fetch_items_task_handle: Optional[asyncio.Task] = None
+        self._stock_sync_task_handle: Optional[asyncio.Task] = None
         self._login_renew_task_handle: Optional[asyncio.Task] = None
         self._token_renewal_task_handle: Optional[asyncio.Task] = None
         self._cookies_refresh_task_handle: Optional[asyncio.Task] = None
@@ -211,6 +213,7 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         self._fetch_pending_orders_task_handle = asyncio.create_task(self._run_fetch_pending_orders_loop())
         self._fetch_refund_orders_task_handle = asyncio.create_task(self._run_fetch_refund_orders_loop())
         self._fetch_items_task_handle = asyncio.create_task(self._run_fetch_items_loop())
+        self._stock_sync_task_handle = asyncio.create_task(stock_sync_loop())
         self._login_renew_task_handle = asyncio.create_task(self._run_login_renew_loop())
         self._token_renewal_task_handle = asyncio.create_task(self._run_token_renewal_loop())
         self._cookies_refresh_task_handle = asyncio.create_task(self._run_cookies_refresh_loop())
@@ -270,6 +273,9 @@ class SchedulerService(SchedulerOrderLoops, SchedulerAccountLoops, SchedulerBusi
         if self._fetch_refund_orders_task_handle:
             self._fetch_refund_orders_task_handle.cancel()
             self._fetch_refund_orders_task_handle = None
+        if self._stock_sync_task_handle:
+            self._stock_sync_task_handle.cancel()
+            self._stock_sync_task_handle = None
         if self._fetch_items_task_handle:
             self._fetch_items_task_handle.cancel()
             self._fetch_items_task_handle = None

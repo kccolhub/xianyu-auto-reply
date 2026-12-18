@@ -12,6 +12,8 @@ import { useUIStore } from '@/store/uiStore'
 import { Select } from '@/components/common/Select'
 import { getSystemSettings } from '@/api/settings'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { listExternalSuppliers, type ExternalSupplier } from '@/api/externalSuppliers'
+import { SupplierCatalogModal } from '@/pages/distribution/SupplierCatalogModal'
 
 // 卡券类型选项
 const cardTypeOptions = [
@@ -45,6 +47,9 @@ const postParams = [
 interface CardFormData {
   name: string
   type: 'api' | 'text' | 'data' | 'image' | ''
+  apiProvider: 'custom' | 'external'
+  supplierSku: string
+  supplierId: string
   apiUrl: string
   apiMethod: 'GET' | 'POST'
   apiTimeout: number
@@ -89,6 +94,9 @@ export function cardToFormData(card: CardData): CardFormData {
   return {
     name: card.name || '',
     type: card.type || '',
+    apiProvider: card.api_config?.provider ? 'external' : 'custom',
+    supplierSku: card.api_config?.supplier_sku || '',
+    supplierId: String(card.api_config?.supplier_id || ''),
     apiUrl: card.api_config?.url || '',
     apiMethod: (card.api_config?.method as 'GET' | 'POST') || 'GET',
     apiTimeout: card.api_config?.timeout || 60,
@@ -123,6 +131,9 @@ export function cardToCopyFormData(card: CardData): CardFormData {
 export const emptyCardFormData: CardFormData = {
   name: '',
   type: 'text',
+  apiProvider: 'custom',
+  supplierSku: '',
+  supplierId: '',
   apiUrl: '',
   apiMethod: 'GET',
   apiTimeout: 60,
@@ -151,6 +162,9 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
   const [saving, setSaving] = useState(false)
   const [feeRate, setFeeRate] = useState('')
   const [feeType, setFeeType] = useState('fixed')
+  const [suppliers, setSuppliers] = useState<ExternalSupplier[]>([])
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const selectedSupplier = suppliers.find(supplier => String(supplier.id) === formData.supplierId)
 
   // 获取系统设置中的分销手续费
   useEffect(() => {
@@ -185,6 +199,16 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
     addToast({ type: 'success', message: `已添加参数 ${paramName}` })
   }
 
+  const isExternalSupplier = formData.type === 'api' && formData.apiProvider === 'external'
+  const isCustomApi = formData.type === 'api' && !isExternalSupplier
+  useEffect(() => {
+    if (isExternalSupplier) {
+      listExternalSuppliers().then(setSuppliers).catch(error => {
+        addToast({ type: 'error', message: getApiErrorMessage(error, '加载外部货源失败') })
+      })
+    }
+  }, [isExternalSupplier, addToast])
+
   // 验证表单
   const validateForm = (): boolean => {
     if (!formData.name.trim()) {
@@ -195,7 +219,18 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       addToast({ type: 'warning', message: '请选择卡券类型' })
       return false
     }
-    if (formData.type === 'api' && !formData.apiUrl.trim()) {
+    if (isExternalSupplier) {
+      const message = !suppliers.some(supplier => supplier.enabled && String(supplier.id) === formData.supplierId)
+        ? '请选择已启用的外部货源'
+        : !formData.supplierSku.trim() || formData.supplierSku.trim().length > 128
+          ? '请输入 1–128 个字符的货源 SKU'
+          : ''
+      if (message) {
+        addToast({ type: 'warning', message })
+        return false
+      }
+    }
+    if (isCustomApi && !formData.apiUrl.trim()) {
       addToast({ type: 'warning', message: '请输入API地址' })
       return false
     }
@@ -256,13 +291,13 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
         return false
       }
     }
-    if (formData.apiHeaders.trim()) {
+    if (isCustomApi && formData.apiHeaders.trim()) {
       try { JSON.parse(formData.apiHeaders) } catch {
         addToast({ type: 'warning', message: '请求头格式错误，请输入有效的JSON' })
         return false
       }
     }
-    if (formData.apiParams.trim()) {
+    if (isCustomApi && formData.apiParams.trim()) {
       try { JSON.parse(formData.apiParams) } catch {
         addToast({ type: 'warning', message: '请求参数格式错误，请输入有效的JSON' })
         return false
@@ -294,7 +329,13 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       spec_value: formData.isMultiSpec ? formData.specValue.trim() : undefined,
     }
 
-    if (formData.type === 'api') {
+    if (isExternalSupplier) {
+      cardData.api_config = {
+        provider: 'external',
+        supplier_id: Number(formData.supplierId),
+        supplier_sku: formData.supplierSku.trim(),
+      }
+    } else if (isCustomApi) {
       cardData.api_config = {
         url: formData.apiUrl.trim(),
         method: formData.apiMethod,
@@ -351,6 +392,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                   onChange={(v) => {
                     updateField('type', v as CardFormData['type'])
                     if (v !== 'text') updateField('useNoLogisticsForm', false)
+                    if (v === 'api' && formData.apiProvider === 'external') updateField('isDockable', false)
                   }}
                   options={cardTypeOptions}
                 />
@@ -361,6 +403,52 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
             {formData.type === 'api' && (
               <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
                 <h3 className="font-medium text-gray-900 dark:text-white">API配置</h3>
+                <div>
+                  <label className="input-label">供货方式</label>
+                  <Select
+                    value={formData.apiProvider}
+                    onChange={(v) => {
+                      updateField('apiProvider', v as CardFormData['apiProvider'])
+                      if (v === 'external') updateField('isDockable', false)
+                    }}
+                    options={[
+                      { value: 'custom', label: '自定义 API' },
+                      { value: 'external', label: '外部货源（取码协议）' },
+                    ]}
+                  />
+                </div>
+                {isExternalSupplier && (
+                  <>
+                    <div>
+                      <label className="input-label">供货方</label>
+                      <Select
+                        value={formData.supplierId}
+                        onChange={value => setFormData(prev => ({ ...prev, supplierId: value, supplierSku: '' }))}
+                        options={suppliers.filter(supplier => supplier.enabled || String(supplier.id) === formData.supplierId).map(supplier => ({
+                          value: String(supplier.id),
+                          label: supplier.enabled ? supplier.name : `${supplier.name}（已停用）`,
+                          disabled: !supplier.enabled,
+                        }))}
+                        placeholder="请在货源管理中配置外部货源"
+                      />
+                    </div>
+                    <label className="input-label">
+                      货源 SKU
+                      <input
+                        type="text"
+                        value={formData.supplierSku}
+                        onChange={(e) => updateField('supplierSku', e.target.value)}
+                        className="input-ios"
+                        maxLength={128}
+                      />
+                    </label>
+                    <button type="button" className="btn-ios-secondary" disabled={!selectedSupplier?.enabled} onClick={() => setCatalogOpen(true)}>从货源目录选择 SKU</button>
+                  </>
+                )}
+              </div>
+            )}
+            {isCustomApi && (
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
                 <div>
                   <label className="input-label">API地址</label>
                   <input
@@ -591,6 +679,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                   <input
                     type="checkbox"
                     checked={formData.isDockable}
+                    disabled={isExternalSupplier}
                     onChange={(e) => {
                       updateField('isDockable', e.target.checked)
                       if (!e.target.checked) {
@@ -812,6 +901,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
           </div>
         </form>
       </div>
+      {catalogOpen && selectedSupplier && <SupplierCatalogModal supplierId={selectedSupplier.id} supplierName={selectedSupplier.name} onClose={() => setCatalogOpen(false)} onSelect={sku => { updateField('supplierSku', sku.sku); setCatalogOpen(false) }} />}
     </div>
   )
 }
