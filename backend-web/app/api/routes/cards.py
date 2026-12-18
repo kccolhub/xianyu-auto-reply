@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from datetime import timedelta
 
 from app.api import deps
 from app.api.routes.cards_support import CardAPIRoute, CARD_UPLOAD_DIR, get_card_service, _validate_card_payload
@@ -14,6 +16,13 @@ from app.schemas.cards import (
 from app.services.card_service import CardService
 from app.services.selectable_card_service import SelectableCardService
 from common.models.user import User
+from common.models.xy_account import XYAccount
+from common.models.xy_catalog_item import XYCatalogItem
+from common.models.item_stock_sync import ItemStockSync
+from common.services.card_access import CardAccess, CardAccessError
+from common.services.card_matcher import CardMatcher
+from common.services.item_stock_sync import get_or_create_stock_sync, serialize_stock_sync, utc_now
+from common.services.supplier_fulfillment import supplier_card_config
 from common.schemas.common import ApiResponse
 from common.utils.auth_scope import resolve_owner_scope
 from common.utils.image_storage import store_uploaded_image
@@ -244,6 +253,70 @@ async def get_card_items(
     user_id, _ = resolve_owner_scope(current_user)
     item_ids = await card_service.get_card_item_ids(card_id, user_id)
     return ApiResponse(success=True, data={"item_ids": item_ids})
+
+
+async def _external_card_stock_items(session, current_user, card_id):
+    owner_id, _ = resolve_owner_scope(current_user)
+    try:
+        card = (await CardAccess(session).require_cards([card_id], owner_id))[0]
+    except CardAccessError as exc:
+        raise HTTPException(404, "卡券不存在或无权访问") from exc
+    if card.type != "api" or not supplier_card_config(card.api_config) or not card.enabled:
+        raise HTTPException(400, "仅已启用的外部货源 API 卡券支持库存同步")
+    item_ids = await CardMatcher(session).get_card_item_ids(card_id, card.user_id)
+    if not item_ids:
+        return []
+    result = await session.execute(select(XYCatalogItem, XYAccount, ItemStockSync).join(
+        XYAccount, XYAccount.id == XYCatalogItem.account_pk,
+    ).outerjoin(ItemStockSync, ItemStockSync.item_pk == XYCatalogItem.id).where(
+        XYCatalogItem.owner_id == card.user_id, XYAccount.owner_id == card.user_id,
+        XYCatalogItem.item_id.in_(item_ids),
+    ).order_by(XYCatalogItem.id))
+    return list(result.all())
+
+
+def _serialize_card_sync_items(items):
+    return [{"item_id": item.item_id, "title": item.title or item.item_id,
+             "account_id": account.account_id, **serialize_stock_sync(config)}
+            for item, account, config in items]
+
+
+@router.get("/{card_id}/stock-sync")
+async def get_card_stock_sync(
+    card_id: int,
+    current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    items = await _external_card_stock_items(session, current_user, card_id)
+    return ApiResponse(success=True, data={"items": _serialize_card_sync_items(items)})
+
+
+@router.post("/{card_id}/stock-sync")
+async def queue_card_stock_sync(
+    card_id: int,
+    current_user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    items = await _external_card_stock_items(session, current_user, card_id)
+    now = utc_now()
+    queued = []
+    scheduled = 0
+    for item, account, config in items:
+        config = config or await get_or_create_stock_sync(session, item.id)
+        if account.status != "active":
+            config.last_status, config.last_message = "failed", "账号未启用"
+            config.last_run_at = now
+            config.next_run_at = None if not config.enabled else now + timedelta(seconds=config.interval_seconds)
+        elif config.last_status == "running" and config.last_run_at and config.last_run_at > now - timedelta(minutes=5):
+            scheduled += 1
+        else:
+            config.next_run_at = now
+            config.last_status, config.last_message = "queued", "等待库存同步"
+            scheduled += 1
+        queued.append((item, account, config))
+    await session.commit()
+    return ApiResponse(success=True, message=f"已提交 {scheduled} 个关联商品库存同步",
+                       data={"items": _serialize_card_sync_items(queued), "scheduled": scheduled})
 
 
 @router.put("/{card_id}/items")

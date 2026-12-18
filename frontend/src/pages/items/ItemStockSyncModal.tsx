@@ -77,7 +77,7 @@ export default function ItemStockSyncModal({ item, onClose, onSynced }: Props) {
   }
 
   const dirty = !config || enabled !== config.enabled || interval !== String(config.interval_seconds) || maxStock !== (config.max_stock === null ? '' : String(config.max_stock))
-  const lastStatus = status?.last_status === 'success' ? '成功' : status?.last_status === 'failed' ? '失败' : status?.last_status === 'running' ? '同步中' : '尚未同步'
+  const lastStatus = status?.last_status === 'success' ? '成功' : status?.last_status === 'failed' ? '失败' : status?.last_status === 'running' ? '同步中' : status?.last_status === 'queued' ? '等待同步' : '尚未同步'
 
   return (
     <div className="modal-overlay">

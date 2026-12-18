@@ -4,6 +4,7 @@ import { createExternalSupplier, getExternalStock, listExternalSuppliers, update
 import { PageLoading } from '@/components/common/Loading'
 import { useUIStore } from '@/store/uiStore'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { SupplierCatalogModal } from './SupplierCatalogModal'
 
 export function ExternalSuppliers() {
   const { addToast } = useUIStore()
@@ -13,6 +14,7 @@ export function ExternalSuppliers() {
   const [form, setForm] = useState<{ id?: number; name: string; endpoint: string; token: string; enabled: boolean; originalEndpoint?: string } | null>(null)
   const [stockCheck, setStockCheck] = useState<{ supplierId: number; name: string; sku: string; available?: number } | null>(null)
   const [checkingStock, setCheckingStock] = useState(false)
+  const [catalog, setCatalog] = useState<ExternalSupplier | null>(null)
 
   async function load() {
     setLoading(true)
@@ -104,6 +106,7 @@ export function ExternalSuppliers() {
           </div>
         </form>
       )}
+      {catalog && <SupplierCatalogModal supplierId={catalog.id} supplierName={catalog.name} onClose={() => setCatalog(null)} />}
       {loading ? <PageLoading /> : suppliers.length === 0 ? (
         <p className="text-center text-sm text-slate-500 py-10">暂无外部货源</p>
       ) : (
@@ -116,7 +119,7 @@ export function ExternalSuppliers() {
                 <td className="break-all">{supplier.endpoint}</td>
                 <td>{supplier.token_configured ? '已配置' : '待配置'}</td>
                 <td>{supplier.enabled ? '启用' : '停用'}</td>
-                <td><div className="flex gap-2"><button className="btn-ios-secondary" onClick={() => setForm({ id: supplier.id, name: supplier.name, endpoint: supplier.endpoint, originalEndpoint: supplier.endpoint, enabled: supplier.enabled, token: '' })}><Pencil className="w-4 h-4" />编辑</button><button className="btn-ios-secondary" disabled={!supplier.enabled || checkingStock} onClick={() => setStockCheck({ supplierId: supplier.id, name: supplier.name, sku: '' })}>查询库存</button></div></td>
+                <td><div className="flex gap-2"><button className="btn-ios-secondary" onClick={() => setForm({ id: supplier.id, name: supplier.name, endpoint: supplier.endpoint, originalEndpoint: supplier.endpoint, enabled: supplier.enabled, token: '' })}><Pencil className="w-4 h-4" />编辑</button><button className="btn-ios-secondary" disabled={!supplier.enabled || checkingStock} onClick={() => setStockCheck({ supplierId: supplier.id, name: supplier.name, sku: '' })}>查询库存</button><button className="btn-ios-secondary" disabled={!supplier.enabled} onClick={() => setCatalog(supplier)}>查看货源</button></div></td>
               </tr>
             ))}</tbody>
           </table>

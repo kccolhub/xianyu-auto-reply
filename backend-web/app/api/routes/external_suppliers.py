@@ -9,7 +9,7 @@ from app.api import deps
 from common.models.external_supplier import ExternalSupplier
 from common.models.user import User
 from common.services.card_api import CardApiConfigurationError, CardApiError
-from common.services.supplier_fulfillment import query_supplier_stock, read_supplier_token, require_supplier, store_supplier_token, supplier_endpoint
+from common.services.supplier_fulfillment import query_supplier_catalog, query_supplier_stock, read_supplier_token, require_supplier, store_supplier_token, supplier_endpoint
 from common.utils.auth_scope import is_admin_user
 
 router = APIRouter(prefix="/external-suppliers", tags=["外部货源"])
@@ -116,3 +116,22 @@ async def get_supplier_stock(
     except CardApiError as error:
         raise HTTPException(502, str(error)) from error
     return {"sku": sku, "available": available}
+
+
+@router.get("/{supplier_id}/catalog")
+async def get_supplier_catalog(
+    supplier_id: int,
+    user: User = Depends(deps.get_current_active_user),
+    session: AsyncSession = Depends(deps.get_db_session),
+):
+    try:
+        supplier = await require_supplier(session, user.id, supplier_id)
+        endpoint = supplier_endpoint(supplier.endpoint, allow_internal=is_admin_user(user))
+        token = await read_supplier_token(session, endpoint, supplier.token_ciphertext)
+    except CardApiConfigurationError as error:
+        raise HTTPException(400, str(error)) from error
+    await session.rollback()
+    try:
+        return {"skus": await query_supplier_catalog(endpoint, token)}
+    except CardApiError as error:
+        raise HTTPException(502, str(error)) from error

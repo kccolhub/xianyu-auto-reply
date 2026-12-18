@@ -13,6 +13,7 @@ import { Select } from '@/components/common/Select'
 import { getSystemSettings } from '@/api/settings'
 import { getApiErrorMessage } from '@/utils/apiError'
 import { listExternalSuppliers, type ExternalSupplier } from '@/api/externalSuppliers'
+import { SupplierCatalogModal } from '@/pages/distribution/SupplierCatalogModal'
 
 // 卡券类型选项
 const cardTypeOptions = [
@@ -162,6 +163,8 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
   const [feeRate, setFeeRate] = useState('')
   const [feeType, setFeeType] = useState('fixed')
   const [suppliers, setSuppliers] = useState<ExternalSupplier[]>([])
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const selectedSupplier = suppliers.find(supplier => String(supplier.id) === formData.supplierId)
 
   // 获取系统设置中的分销手续费
   useEffect(() => {
@@ -420,7 +423,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                       <label className="input-label">供货方</label>
                       <Select
                         value={formData.supplierId}
-                        onChange={value => updateField('supplierId', value)}
+                        onChange={value => setFormData(prev => ({ ...prev, supplierId: value, supplierSku: '' }))}
                         options={suppliers.filter(supplier => supplier.enabled || String(supplier.id) === formData.supplierId).map(supplier => ({
                           value: String(supplier.id),
                           label: supplier.enabled ? supplier.name : `${supplier.name}（已停用）`,
@@ -439,6 +442,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                         maxLength={128}
                       />
                     </label>
+                    <button type="button" className="btn-ios-secondary" disabled={!selectedSupplier?.enabled} onClick={() => setCatalogOpen(true)}>从货源目录选择 SKU</button>
                   </>
                 )}
               </div>
@@ -897,6 +901,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
           </div>
         </form>
       </div>
+      {catalogOpen && selectedSupplier && <SupplierCatalogModal supplierId={selectedSupplier.id} supplierName={selectedSupplier.name} onClose={() => setCatalogOpen(false)} onSelect={sku => { updateField('supplierSku', sku.sku); setCatalogOpen(false) }} />}
     </div>
   )
 }

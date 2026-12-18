@@ -187,13 +187,13 @@ async def _read_supplier_code(response: aiohttp.ClientResponse) -> str:
     return code
 
 
-async def _read_supplier_data(response: aiohttp.ClientResponse) -> dict:
+async def _read_supplier_data(response: aiohttp.ClientResponse, max_bytes: int = 16_384) -> dict:
     try:
-        body = await response.content.readexactly(16_385)
+        body = await response.content.readexactly(max_bytes + 1)
     except asyncio.IncompleteReadError as error:
         body = error.partial
-    if len(body) > 16_384:
-        raise CardApiError("取码响应超过 16 KiB")
+    if len(body) > max_bytes:
+        raise CardApiError("货源响应超过大小限制")
     try:
         data = json.loads(body)["data"]
         if not isinstance(data, dict):
@@ -222,5 +222,42 @@ async def query_supplier_stock(endpoint: URL, token: str, sku: str) -> int:
                 return available
     except (aiohttp.ClientError, asyncio.TimeoutError) as error:
         raise CardApiError("货源连接失败或超时") from error
+    finally:
+        await resolver.close()
+
+
+async def query_supplier_catalog(endpoint: URL, token: str) -> list[dict]:
+    """使用同一取码地址列出 Token 授权的 SKU，忽略响应中的无关字段。"""
+    resolver = ThreadedResolver() if is_cluster_supplier_endpoint(endpoint) else PublicSupplierResolver()
+    try:
+        async with aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(resolver=resolver), timeout=aiohttp.ClientTimeout(total=15),
+        ) as session:
+            async with session.get(endpoint, params={"catalog": "1"},
+                                   headers={"Authorization": f"Bearer {token}"}, allow_redirects=False) as response:
+                if response.status != 200:
+                    raise CardApiError(f"查询货源目录失败（HTTP {response.status}），请确认供货方支持目录接口")
+                data = await _read_supplier_data(response, max_bytes=1_048_576)
+                entries = data.get("skus")
+                if not isinstance(entries, list) or len(entries) > 1000:
+                    raise CardApiError("货源目录格式无效或超过 1000 个 SKU")
+                result = []
+                seen = set()
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        raise CardApiError("货源目录格式无效")
+                    sku = validate_supplier_sku({"supplier_sku": entry.get("sku")})
+                    available = entry.get("available")
+                    active = entry.get("active", True)
+                    if sku in seen or type(available) is not int or available < 0 or type(active) is not bool:
+                        raise CardApiError("货源目录 SKU 或库存字段无效")
+                    seen.add(sku)
+                    safe = {key: value[:256] if isinstance(value, str) else None
+                            for key in ("sku_code", "name", "product_name", "price")
+                            for value in (entry.get(key),)}
+                    result.append({"sku": sku, "available": available, "active": active, **safe})
+                return result
+    except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+        raise CardApiError("货源目录连接失败或超时") from error
     finally:
         await resolver.close()

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from loguru import logger
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from common.db.redis_client import distributed_lock
 from common.db.session import async_session_maker
@@ -211,7 +211,7 @@ async def run_stock_sync(item_pk: int, *, manual: bool = False) -> dict:
         async with async_session_maker() as session:
             config = await get_or_create_stock_sync(session, item_pk)
             now = utc_now()
-            if not manual and (not config.enabled or config.next_run_at is None or config.next_run_at > now):
+            if not manual and ((not config.enabled and config.last_status != "queued") or config.next_run_at is None or config.next_run_at > now):
                 return {"success": True, "message": "尚未到同步时间"}
             config.last_status = "running"
             config.last_run_at = now
@@ -247,7 +247,8 @@ async def stock_sync_loop():
                 ids = list((await session.scalars(select(ItemStockSync.item_pk).join(
                     XYCatalogItem, XYCatalogItem.id == ItemStockSync.item_pk,
                 ).join(XYAccount, XYAccount.id == XYCatalogItem.account_pk).where(
-                    ItemStockSync.enabled.is_(True), ItemStockSync.next_run_at <= utc_now(), XYAccount.status == "active",
+                    or_(ItemStockSync.enabled.is_(True), ItemStockSync.last_status == "queued"),
+                    ItemStockSync.next_run_at <= utc_now(), XYAccount.status == "active",
                 ).order_by(ItemStockSync.next_run_at).limit(50))).all())
             for item_pk in ids:
                 await run_stock_sync(item_pk)
