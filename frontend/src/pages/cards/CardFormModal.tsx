@@ -5,6 +5,7 @@
  * 参照商品管理中的发货配置编辑弹窗
  */
 import { useState, useEffect } from 'react'
+import { SupplierProofField, validProofTemplate } from './SupplierProofField'
 import type { FormEvent, ChangeEvent } from 'react'
 import { X, Loader2, ImagePlus } from 'lucide-react'
 import { updateCard, createCard, uploadCardImage, type CardData } from '@/api/cards'
@@ -49,6 +50,7 @@ interface CardFormData {
   type: 'api' | 'text' | 'data' | 'image' | ''
   apiProvider: 'custom' | 'external'
   supplierSku: string
+  shippingProofTemplate: string
   supplierId: string
   apiUrl: string
   apiMethod: 'GET' | 'POST'
@@ -96,6 +98,7 @@ export function cardToFormData(card: CardData): CardFormData {
     type: card.type || '',
     apiProvider: card.api_config?.provider ? 'external' : 'custom',
     supplierSku: card.api_config?.supplier_sku || '',
+    shippingProofTemplate: card.api_config?.shipping_proof_template || '',
     supplierId: String(card.api_config?.supplier_id || ''),
     apiUrl: card.api_config?.url || '',
     apiMethod: (card.api_config?.method as 'GET' | 'POST') || 'GET',
@@ -133,6 +136,7 @@ export const emptyCardFormData: CardFormData = {
   type: 'text',
   apiProvider: 'custom',
   supplierSku: '',
+  shippingProofTemplate: '',
   supplierId: '',
   apiUrl: '',
   apiMethod: 'GET',
@@ -220,6 +224,10 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
       return false
     }
     if (isExternalSupplier) {
+      if (!validProofTemplate(formData.shippingProofTemplate)) {
+        addToast({ type: 'warning', message: '请检查发货凭证模板中的变量' })
+        return false
+      }
       const message = !suppliers.some(supplier => supplier.enabled && String(supplier.id) === formData.supplierId)
         ? '请选择已启用的外部货源'
         : !formData.supplierSku.trim() || formData.supplierSku.trim().length > 128
@@ -334,6 +342,7 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
         provider: 'external',
         supplier_id: Number(formData.supplierId),
         supplier_sku: formData.supplierSku.trim(),
+        shipping_proof_template: formData.shippingProofTemplate.trim(),
       }
     } else if (isCustomApi) {
       cardData.api_config = {
@@ -443,6 +452,10 @@ export function CardFormModal({ cardId, initialData, onClose, onSaved }: CardFor
                       />
                     </label>
                     <button type="button" className="btn-ios-secondary" disabled={!selectedSupplier?.enabled} onClick={() => setCatalogOpen(true)}>从货源目录选择 SKU</button>
+                    <SupplierProofField
+                      value={formData.shippingProofTemplate}
+                      onChange={value => updateField('shippingProofTemplate', value)}
+                    />
                   </>
                 )}
               </div>

@@ -113,6 +113,7 @@ export function CardDetailModal({ card, onClose, zIndex = 60 }: CardDetailModalP
                   <DetailRow label="供货方式" value="外部货源" />
                   <DetailRow label="供货方" value={supplierName || (supplierId ? `#${supplierId}` : '待绑定')} />
                   <DetailRow label="货源 SKU" value={card.api_config.supplier_sku || '-'} />
+                  <DetailRow label="无需邮寄发货凭证" value={card.api_config.shipping_proof_template || '未设置'} />
                 </>
               ) : (
                 <>

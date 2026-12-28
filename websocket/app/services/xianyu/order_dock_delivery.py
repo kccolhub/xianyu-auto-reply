@@ -42,6 +42,7 @@ class DeliveryCardSelection(NamedTuple):
     card_type: str
     use_no_logistics_form: bool
     supplier_sku: str | None = None
+    shipping_proof_template: str = ""
 
 
 class DockDeliveryBlocked(CardAccessError):

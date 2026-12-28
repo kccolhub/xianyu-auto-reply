@@ -13,6 +13,7 @@ from common.services.card_api import CardApiConfigurationError
 from common.services.supplier_fulfillment import (
     require_supplier,
     supplier_card_config,
+    supplier_public_config,
     validate_supplier_sku,
 )
 from common.db.query_conditions import not_deleted
@@ -27,11 +28,7 @@ async def _prepare_card_api_config(session, user_id: int, card_type: str, api_co
     try:
         sku = validate_supplier_sku(config)
         supplier = await require_supplier(session, user_id, config.get("supplier_id"))
-        return {
-            "provider": "external",
-            "supplier_id": supplier.id,
-            "supplier_sku": sku,
-        }
+        return supplier_public_config({**config, "supplier_id": supplier.id, "supplier_sku": sku})
     except CardApiConfigurationError as error:
         raise ValueError(str(error)) from error
 

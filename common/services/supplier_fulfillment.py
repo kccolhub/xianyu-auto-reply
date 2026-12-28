@@ -20,6 +20,7 @@ from yarl import URL
 from common.models.system_setting import SystemSetting
 from common.models.external_supplier import ExternalSupplier
 from common.services.card_api import CardApiConfigurationError, CardApiError
+from common.services.supplier_proof import proof_template
 from common.utils.security import is_weak_jwt_secret
 
 
@@ -34,10 +35,12 @@ def supplier_card_config(value: Any) -> dict[str, Any] | None:
 
 
 def supplier_public_config(config: dict[str, Any]) -> dict[str, Any]:
+    template = proof_template(config)
     return {
         "provider": "external",
         "supplier_id": config.get("supplier_id"),
         "supplier_sku": config.get("supplier_sku"),
+        **({"shipping_proof_template": template} if template else {}),
     }
 
 

@@ -50,6 +50,7 @@ from common.services.card_access import CardAccessError
 from common.services.card_api import CardApiBody, CardApiConfigurationError, CardApiError, parse_card_api_config, request_api_card_content
 from common.services.card_consumption_errors import CardConsumptionConfigurationError
 from common.services.agent_delivery_settlement import AgentSettlementCommitUncertainError, settle_agent_deliveries
+from common.services.supplier_proof import proof_template, render_supplier_proof
 from common.services.supplier_fulfillment import (
     allocate_supplier_code,
     is_cluster_supplier_endpoint,
@@ -1446,6 +1447,8 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
 
                     # 同一账号的不同订单可并行；后续取卡只使用本订单先前选中的来源和模式。
                     delivery_selection = None
+                    proof_codes = []
+                    proof_context = None
                     delivery_card_type = None
 
                     for i in range(quantity_to_send):
@@ -1465,6 +1468,10 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                                 if delivery_content:
                                     delivery_selection = delivery_result['delivery_selection']
                                     delivery_card_type = delivery_selection.card_type
+                                    if delivery_selection.shipping_proof_template:
+                                        proof_codes.append(delivery_result['proof_code'])
+                                        if proof_context is None:
+                                            proof_context = delivery_result['proof_context']
                                 if delivery_content and delivery_result.get('agent_settlement_card'):
                                     agent_deliveries.append((delivery_result['agent_settlement_card'], delivery_content))
                                 if delivery_result.get('form_only_delivered'):
@@ -1572,6 +1579,11 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                             logger.opt(exception=error).error("代销发货保存卡券失败: order_id={}", order_id)
                             settlement_fail_reason = f"卡券已取出，但内容和防重记录保存失败：{error}；本次未执行结算，请核实后处理"
 
+                    # 取卡异常也可能没有返回失败标记，不能把部分卡密作为整单凭证提交。
+                    if (delivery_selection and delivery_selection.shipping_proof_template
+                            and len(proof_codes) != quantity_to_send and not delivery_stop_reason):
+                        api_fetch_failed = True
+                        delivery_stop_reason = "外部供货数量不足，已跳过确认发货"
                     delivery_stopped = configuration_break or api_fetch_failed
 
                     # 无需邮寄表单已经在确认发货接口提交成功，只落库，不再发送聊天消息。
@@ -1850,6 +1862,11 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                                 confirm_shipping = self.auto_confirm
                                 if pre_check.get('deferred_supplier_freeshipping'):
                                     confirm_shipping = partial(self.auto_freeshipping, buyer_id=send_user_id)
+                                elif proof_context is not None:
+                                    confirm_shipping = partial(self.auto_confirm, trade_text=render_supplier_proof(
+                                        delivery_selection.shipping_proof_template, proof_context,
+                                        delivery_selection.supplier_sku, proof_codes,
+                                    ))
                                 confirm_result = await confirm_shipping(
                                     order_id, item_id, delivery_binding=delivery_selection.binding if delivery_selection else None,
                                 )
@@ -2608,15 +2625,19 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                         "early_break_reason": "该订单已向外部供货方发起过取码，请先核实原货源",
                         "platform_shipping_confirmed": False}
             supplier_sku = None
+            template = ''
             if supplier_config is not None:
                 try:
                     supplier_sku = validate_supplier_sku(supplier_config)
+                    template = proof_template(supplier_config)
                     if card_source != 'own' or closed_order_card_only:
                         raise CardApiConfigurationError("外部供货取码需要已付款的订单及自有卡券")
                 except CardApiConfigurationError as error:
                     return {"content": None, "delivery_configuration_changed": True,
                             "early_break_reason": str(error), "platform_shipping_confirmed": False}
-            selection = DeliveryCardSelection(binding, card['type'], bool(card.get('use_no_logistics_form')), supplier_sku)
+            selection = DeliveryCardSelection(
+                binding, card['type'], bool(card.get('use_no_logistics_form')), supplier_sku, template,
+            )
             if expected_selection is not None and selection != expected_selection:
                 return {"content": None, "delivery_configuration_changed": True,
                         "early_break_reason": "订单商品的卡券来源或发货模式已变更，已停止继续取卡",
@@ -3000,7 +3021,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                 # （与订单 buyer_fish_nick 同一套 mtop user.query 逻辑），
                 # 取不到再回退到推送消息携带的昵称 send_user_name
                 buyer_name = await self._resolve_buyer_name_for_variable(
-                    card_description, chat_id, send_user_name
+                    (card_description or '') + '\n' + template, chat_id, send_user_name
                 )
                 order_context = {
                     'order_id': order_id or '',
@@ -3063,6 +3084,7 @@ class AutoDeliveryHandler(DeliveryPrecheckMixin):
                     return {
                         'content': delivery_content,
                         'delivery_selection': selection,
+                        **({'proof_code': text_content, 'proof_context': order_context} if template else {}),
                         'platform_shipping_confirmed': platform_shipping_confirmed,
                         'skipped_only_send_card': skipped_only_send_card,
                         'form_only_delivered': use_no_logistics_form,
