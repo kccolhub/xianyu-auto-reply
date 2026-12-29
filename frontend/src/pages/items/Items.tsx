@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState, useRef } from 'react'
 import { CheckSquare, Download, Edit2, ExternalLink, Loader2, Package, PackageX, RefreshCw, Search, Square, Trash2, X, Settings, Plus, MessageSquare, Bot, ChevronLeft, ChevronRight, ImagePlus, Unlink, Tag } from 'lucide-react'
-import { batchDeleteItems, batchDeleteXianyuItems, batchOfflineItems, deleteItem, fetchAllItemsFromAccessibleAccounts, fetchAllItemsFromAccount, getItemsPaginated, updateItem, updateItemMultiQuantityDelivery, updateItemMultiSpec, updateItemPrice, getItemDefaultReply, saveItemDefaultReply, deleteItemDefaultReply, batchSaveItemDefaultReply, batchDeleteItemDefaultReply, getItemAiPrompt, saveItemAiPrompt, batchDeleteItemAiPrompt, batchSaveItemAiPrompt, uploadItemDefaultReplyImage, uploadBatchDefaultReplyImage, type ItemFilterParams } from '@/api/items'
+import { batchDeleteItems, batchDeleteXianyuItems, batchOfflineItems, deleteItem, fetchAllItemsFromAccessibleAccounts, fetchAllItemsFromAccount, getItemsPaginated, updateItem, updateItemMultiQuantityDelivery, updateItemMultiSpec, updateItemPrice, getItemDefaultReply, saveItemDefaultReply, deleteItemDefaultReply, batchSaveItemDefaultReply, batchDeleteItemDefaultReply, getItemAiPrompt, saveItemAiPrompt, batchDeleteItemAiPrompt, batchSaveItemAiPrompt, uploadItemDefaultReplyImage, uploadBatchDefaultReplyImage, type ItemFilterParams, type FetchItemsSummaryResponse } from '@/api/items'
 import { getAccountDetails } from '@/api/accounts'
 import { getUserSetting } from '@/api/settings'
 import { batchClearItemRelations } from '@/api/cards'
@@ -221,6 +221,12 @@ export function Items() {
   // 检查是否有筛选条件
   const hasActiveFilters = Object.values(filters).some(v => v !== null) || !!searchKeyword.trim()
 
+  const offlineSummary = (result: FetchItemsSummaryResponse) => {
+    const changed = result.offline_updated_count || 0
+    return (changed ? `，更新下架状态 ${changed} 件` : '') +
+      (result.offline_sync_incomplete ? '，部分下架状态未同步，请重新获取商品' : '')
+  }
+
   const handleFetchItems = async () => {
     if (!selectedAccount) {
       addToast({ type: 'warning', message: '请先选择账号后再获取商品' })
@@ -236,7 +242,10 @@ export function Items() {
       if (result.success) {
         const totalCount = (result as { total_count?: number }).total_count || 0
         const savedCount = (result as { saved_count?: number }).saved_count || 0
-        addToast({ type: 'success', message: `成功获取商品，共 ${totalCount} 件，保存 ${savedCount} 件` })
+        addToast({
+          type: result.offline_sync_incomplete ? 'warning' : 'success',
+          message: `成功获取商品，共 ${totalCount} 件，保存 ${savedCount} 件` + offlineSummary(result),
+        })
         await loadItems()
       } else {
         addToast({ type: 'error', message: result.message || '获取商品失败' })
@@ -265,8 +274,8 @@ export function Items() {
           ? `已获取 ${successAccountCount}/${accountCount} 个账号商品，共 ${totalCount} 件，保存 ${savedCount} 件；失败 ${failedAccountCount} 个账号${firstFailedAccount ? `，例如：${firstFailedAccount}` : ''}`
           : `成功获取 ${accountCount} 个账号商品，共 ${totalCount} 件，保存 ${savedCount} 件`
         addToast({
-          type: failedAccountCount > 0 ? 'warning' : 'success',
-          message,
+          type: failedAccountCount > 0 || result.offline_sync_incomplete ? 'warning' : 'success',
+          message: message + offlineSummary(result),
         })
         await loadItems()
       } else {
@@ -415,11 +424,11 @@ export function Items() {
     try {
       const result = await batchOfflineItems(selectedAccount, itemIds)
       const data = result.data as
-        | { results?: { item_id: string; success: boolean }[]; fail_count?: number }
+        | { results?: { item_id: string; success: boolean }[]; fail_count?: number; offline_sync_incomplete?: boolean }
         | undefined
       const failCount = data?.fail_count ?? 0
       if (result.success) {
-        if (failCount > 0) {
+        if (failCount > 0 || data?.offline_sync_incomplete) {
           // 部分成功：用 warning 提示，并列出失败的商品ID（最多展示5个）
           const failedIds = (data?.results || []).filter((r) => !r.success).map((r) => r.item_id)
           const preview = failedIds.slice(0, 5).join('、')

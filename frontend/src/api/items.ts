@@ -14,6 +14,8 @@ const ITEM_PREFIX = '/api/v1/items'
 export interface FetchItemsSummaryResponse extends ApiResponse {
   total_count?: number
   saved_count?: number
+  offline_updated_count?: number
+  offline_sync_incomplete?: boolean
   account_count?: number
   success_account_count?: number
   failed_account_count?: number

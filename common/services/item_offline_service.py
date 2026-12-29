@@ -166,16 +166,17 @@ async def batch_offline_items_from_xianyu(
                         results = [
                             {
                                 "item_id": str(r.get("itemId", "")),
-                                "success": bool(r.get("success")),
+                                "success": str(r.get("success")).lower() in ("true", "1"),
                             }
                             for r in (inner.get("itemProcessResultList") or [])
                         ]
                         suc_count = int(inner.get("sucCount", 0) or 0)
                         fail_count = int(inner.get("failCount", 0) or 0)
-                        # 接口未返回计数时按 results 兜底统计
-                        if not results and (suc_count or fail_count) == 0:
+                        # 只有明确全量成功时才允许用汇总数补齐 ID，不能把空响应当成成功。
+                        if not results and suc_count == len(cleaned_ids) and fail_count == 0:
                             results = [{"item_id": i, "success": True} for i in cleaned_ids]
-                            suc_count = len(cleaned_ids)
+                        elif not results and suc_count == 0 and fail_count == 0:
+                            return {"success": False, "message": "闲鱼未返回下架结果，请重新获取商品核对状态"}
                         elif suc_count == 0 and fail_count == 0 and results:
                             suc_count = sum(1 for r in results if r["success"])
                             fail_count = len(results) - suc_count

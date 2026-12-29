@@ -150,6 +150,7 @@ class FetchItemsTaskService:
                 page_size=self.page_size,
                 max_pages=self.max_pages,
                 stop_when_page_all_existing=True,
+                sync_offline=True,
             )
 
 

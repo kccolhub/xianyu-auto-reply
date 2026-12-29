@@ -9,7 +9,7 @@
 
 说明：
 - 卖家平台商品在 seller.goofish.com，需带对应 Origin/Referer 才能通过登录态校验
-- 仅抓取在售商品（itemStatus="0"），与个人版 groupName='在售' 行为保持一致
+- 默认抓取在售商品。下架列表仅用于校准本地状态，不参与在售抓取或自动续售。
 """
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ SELLER_ORIGIN = "https://seller.goofish.com"
 SELLER_REFERER = "https://seller.goofish.com/?site=COMMONPRO"
 # 卖家平台商品搜索业务类型
 SELLER_BIZ_TYPE = "commonPro"
-# 仅抓在售（与个人版 groupName='在售' 一致）
 SELLER_ITEM_STATUS_ON_SALE = "0"
+SELLER_ITEM_STATUS_OFFLINE = "-2"
 # 专业版卖家（鱼小铺 COMMONPRO）鉴权请求头：缺失时服务端返回 FAIL_BIZ_IDLE_USER_UNAUTHORIZED::无权限访问。
 # 抓包中列表与改价接口均携带此头以声明专业版卖家上下文。
 SELLER_BIZ_HEADERS = {
@@ -61,8 +61,10 @@ class SellerItemInfoManager:
         page_number: int,
         page_size: int,
         myid: Any = None,
+        *,
+        item_status: str = SELLER_ITEM_STATUS_ON_SALE,
     ) -> dict:
-        """抓取指定页的卖家平台在售商品，返回与个人版一致的商品结构。
+        """抓取指定状态的卖家平台商品，返回与个人版一致的商品结构。
 
         Args:
             page_number: 页码，从 1 开始。
@@ -77,7 +79,7 @@ class SellerItemInfoManager:
             "pageSize": page_size,
             "bizType": SELLER_BIZ_TYPE,
             "searchRequest": "{}",
-            "itemStatus": SELLER_ITEM_STATUS_ON_SALE,
+            "itemStatus": item_status,
         }
 
         response = await mtop_call(
@@ -107,10 +109,14 @@ class SellerItemInfoManager:
 
         # mtop 原始返回：res.data.data.itemSearchResponseList
         biz = ((response.get("res") or {}).get("data") or {}).get("data") or {}
+        if item_status == SELLER_ITEM_STATUS_OFFLINE and (
+            biz.get("success") is False or not isinstance(biz.get("itemSearchResponseList"), list)
+        ):
+            return {"success": False, "message": "下架列表返回异常"}
         item_list = biz.get("itemSearchResponseList") or []
 
         items_list = [self._map_item(raw) for raw in item_list if isinstance(raw, dict)]
-        has_more = bool(biz.get("hasNextPage"))
+        has_more = biz.get("hasNextPage", len(items_list) >= page_size) in (True, 1, "true", "1")
 
         logger.info(
             f"【{self.account_id}】卖家平台第 {page_number} 页获取到 {len(items_list)} 个商品，"

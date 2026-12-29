@@ -1121,10 +1121,11 @@ async def batch_offline_items(
     payload: ItemBatchOfflineRequest,
     current_user: User = Depends(deps.get_current_active_user),
     account_service: AccountService = Depends(deps.get_account_service),
+    item_service: ItemService = Depends(deps.get_item_service),
 ) -> ApiResponse:
     """批量下架商品（调用闲鱼接口，使用所选账号的Cookie）
 
-    下架 ≠ 删除：商品在卖家后台下架后仍可重新上架，本接口不改动本地商品库记录。
+    只同步下架状态，保留商品和卡券关联，方便日后重新上架。
     所选账号必须是这些商品的归属账号，否则闲鱼会对不属于该账号的商品返回失败。
     """
     # 管理员可操作所有账号，普通用户只能操作自己的账号
@@ -1157,8 +1158,22 @@ async def batch_offline_items(
             message=result.get("message") or "下架失败",
             data=data,
         )
-    # 部分/全部成功
+    requested = {str(i).strip() for i in payload.item_ids}
+    confirmed = {r["item_id"] for r in data["results"] if r.get("success") is True} & requested
+    confirmed -= {r["item_id"] for r in data["results"] if r.get("success") is False}
+    if len(confirmed) > suc_count:
+        confirmed.clear()
+    incomplete = len(confirmed) != suc_count
+    try:
+        data["offline_updated_count"] = await item_service.mark_items_offline(account, confirmed)
+    except Exception:
+        await item_service.session.rollback()
+        logger.exception("闲鱼下架成功，本地商品状态更新失败")
+        incomplete = True
+    data["offline_sync_incomplete"] = incomplete
     message = f"已下架 {suc_count} 个商品" + (f"，{fail_count} 个失败" if fail_count else "")
+    if incomplete:
+        message += "，部分状态未同步，请重新获取商品"
     return ApiResponse(success=True, message=message, data=data)
 
 
@@ -1386,6 +1401,7 @@ async def fetch_all_items_from_account(
             account=account,
             page_size=page_size,
             max_pages=max_pages,
+            sync_offline=True,
         )
 
     accounts = await account_service.list_accounts(owner_id)
