@@ -17,7 +17,7 @@ def page(*ids, status=-2, more=False):
     return {"success": True, "res": {"data": {"data": {
         "success": True, "hasNextPage": more,
         "itemSearchResponseList": [
-            {"itemId": i, "itemStatus": status, "itemStatusDesc": "下架" if status == -2 else "在卖",
+            {"itemId": i, "itemStatus": status, "itemStatusDesc": {-2: "下架", -9: "审核中", 0: "在卖"}[status],
              "title": "cup", "reservePrice": "0.1"} for i in ids
         ],
     }}}}
@@ -60,13 +60,13 @@ class OfflineSyncTest(unittest.IsolatedAsyncioTestCase):
 
     async def sync(self, *pages, **kwargs):
         self.api.side_effect = pages
-        return await self.svc._fetch_all_items_from_account_impl(self.account, sync_offline=True, **kwargs)
+        return await self.svc._fetch_all_items_from_account_impl(self.account, sync_listing_statuses=True, **kwargs)
 
     async def test_external_offline_keeps_local_fields_and_other_accounts(self):
-        result = await self.sync(page(), page("unrelated", more=True), page("cup"))
-        self.assertEqual(result["offline_updated_count"], 1)
+        result = await self.sync(page(), page("unrelated", more=True), page("cup"), page())
+        self.assertEqual(result["status_updated_count"], 1)
         self.assertEqual(result["items"], [])
-        self.assertEqual([c.kwargs["data"]["itemStatus"] for c in self.api.await_args_list], ["0", "-2", "-2"])
+        self.assertEqual([c.kwargs["data"]["itemStatus"] for c in self.api.await_args_list], ["0", "-2", "-2", "-9"])
         self.assertEqual([self.label(i) for i in range(1, 5)], ["下架", "在卖", "在卖", "在卖"])
         item = self.row(1)
         self.assertEqual((item.title, item.price, item.metadata_json["description"]), ("original", "0.01", "keep"))
@@ -85,17 +85,23 @@ class OfflineSyncTest(unittest.IsolatedAsyncioTestCase):
     async def test_no_inference_from_missing_or_malformed_or_truncated_list(self):
         for response in ({"success": False}, {"success": True, "res": {}}, page("unrelated", more=True)):
             result = await self.sync(page(), response, max_pages=1)
-            self.assertTrue(result["offline_sync_incomplete"])
+            self.assertTrue(result["status_sync_incomplete"])
             self.assertEqual(self.label(1), "在卖")
-        result = await self.sync(page(), page("cup", status=0))
-        self.assertEqual(result["offline_updated_count"], 0)
+        result = await self.sync(page(), page("cup", status=0), page())
+        self.assertEqual(result["status_updated_count"], 0)
         self.assertEqual(self.label(1), "在卖")
 
     async def test_repeated_page_stops_and_unrelated_ids_are_not_imported(self):
         result = await self.sync(page(), page("foreign", more=True), page("foreign", more=True))
-        self.assertTrue(result["offline_sync_incomplete"])
+        self.assertTrue(result["status_sync_incomplete"])
         self.assertEqual(self.api.await_count, 3)
         self.assertEqual(self.db.query(XYCatalogItem).count(), 4)
+
+    async def test_under_review_is_not_offline_and_not_counted_as_on_sale(self):
+        result = await self.sync(page(), page("other"), page("cup", status=-9))
+        self.assertEqual(result["status_updated_count"], 2)
+        self.assertEqual(result["total_count"], 0)
+        self.assertEqual((self.label(1), self.label(2)), ("审核中", "下架"))
 
     async def test_default_fetch_does_not_request_offline_list(self):
         self.api.return_value = page()

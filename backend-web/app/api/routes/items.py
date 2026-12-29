@@ -1165,12 +1165,12 @@ async def batch_offline_items(
         confirmed.clear()
     incomplete = len(confirmed) != suc_count
     try:
-        data["offline_updated_count"] = await item_service.mark_items_offline(account, confirmed)
+        data["status_updated_count"] = await item_service.mark_items_offline(account, confirmed)
     except Exception:
         await item_service.session.rollback()
         logger.exception("闲鱼下架成功，本地商品状态更新失败")
         incomplete = True
-    data["offline_sync_incomplete"] = incomplete
+    data["status_sync_incomplete"] = incomplete
     message = f"已下架 {suc_count} 个商品" + (f"，{fail_count} 个失败" if fail_count else "")
     if incomplete:
         message += "，部分状态未同步，请重新获取商品"
@@ -1401,7 +1401,7 @@ async def fetch_all_items_from_account(
             account=account,
             page_size=page_size,
             max_pages=max_pages,
-            sync_offline=True,
+            sync_listing_statuses=True,
         )
 
     accounts = await account_service.list_accounts(owner_id)

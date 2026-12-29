@@ -355,7 +355,7 @@ class ItemService:
         stop_when_page_all_existing: bool = False,
         required_title_keyword: str | None = None,
         fail_on_lock_error: bool = False,
-        sync_offline: bool = False,
+        sync_listing_statuses: bool = False,
     ) -> dict[str, Any]:
         """抓取指定账号全部商品并入库（账号级加锁入口）。
 
@@ -392,7 +392,7 @@ class ItemService:
                     max_pages=max_pages,
                     stop_when_page_all_existing=stop_when_page_all_existing,
                     required_title_keyword=required_title_keyword,
-                    sync_offline=sync_offline,
+                    sync_listing_statuses=sync_listing_statuses,
                 )
         except Exception as exc:
             if execution_started:
@@ -421,7 +421,7 @@ class ItemService:
                 max_pages=max_pages,
                 stop_when_page_all_existing=stop_when_page_all_existing,
                 required_title_keyword=required_title_keyword,
-                sync_offline=sync_offline,
+                sync_listing_statuses=sync_listing_statuses,
             )
 
     async def _fetch_all_items_from_account_impl(
@@ -431,7 +431,7 @@ class ItemService:
         max_pages: int | None = None,
         stop_when_page_all_existing: bool = False,
         required_title_keyword: str | None = None,
-        sync_offline: bool = False,
+        sync_listing_statuses: bool = False,
     ) -> dict[str, Any]:
         """抓取指定账号全部商品并入库（实际实现，调用方需已持有账号锁）"""
         myid = self._resolve_account_fetch_user_id(account)
@@ -442,8 +442,8 @@ class ItemService:
         total_saved_count = 0
         fetched_pages = 0
         matched_required_title_keyword = False
-        offline_updated = 0
-        offline_incomplete = False
+        status_updated = 0
+        status_incomplete = False
         try:
             page_number = 1
             while True:
@@ -522,17 +522,17 @@ class ItemService:
                 page_number += 1
                 await asyncio.sleep(1)
 
-            if sync_offline and self._fish_shop_cache.get(account.account_id):
+            if sync_listing_statuses and self._fish_shop_cache.get(account.account_id):
                 # 在售抓取结果仅供原有调用方使用，不把下架商品混入自动续售或新增商品。
                 try:
                     active_ids = {str(item.get("id")) for item in fetched_items}
-                    offline_updated, offline_incomplete = await self._sync_offline_items(
+                    status_updated, status_incomplete = await self._sync_listing_statuses(
                         account, manager, active_ids, page_size, max_pages,
                     )
                 except Exception as exc:
-                    logger.warning(f"下架状态同步未完成: {type(exc).__name__}")
+                    logger.warning(f"商品状态同步未完成: {type(exc).__name__}")
                     await self.session.rollback()
-                    offline_incomplete = True
+                    status_incomplete = True
         except Exception as exc:
             return {"success": False, "message": f"获取商品失败: {exc}"}
         finally:
@@ -541,8 +541,8 @@ class ItemService:
         return {
             "success": True,
             "message": f"获取到 {len(fetched_items)} 个商品",
-            "offline_updated_count": offline_updated,
-            "offline_sync_incomplete": offline_incomplete,
+            "status_updated_count": status_updated,
+            "status_sync_incomplete": status_incomplete,
             "items": fetched_items,
             "total_count": len(fetched_items),
             "total_pages": fetched_pages,
@@ -551,14 +551,17 @@ class ItemService:
         }
 
     async def mark_items_offline(self, account: XYAccount, item_ids: set[str]) -> int:
+        return await self._update_listing_statuses(account, dict.fromkeys(item_ids, -2))
+
+    async def _update_listing_statuses(self, account: XYAccount, statuses: dict[str, int]) -> int:
         """只更新当前账号已有商品的状态，保留卡券、规格、库存和自定义配置。"""
-        if not item_ids:
+        if not statuses:
             return 0
         rows = (await self.session.scalars(
             select(XYCatalogItem).where(
                 XYCatalogItem.owner_id == account.owner_id,
                 XYCatalogItem.account_pk == account.id,
-                XYCatalogItem.item_id.in_(item_ids),
+                XYCatalogItem.item_id.in_(list(statuses)),
             ).order_by(XYCatalogItem.id).with_for_update().execution_options(populate_existing=True)
         )).all()
         changed = 0
@@ -568,20 +571,24 @@ class ItemService:
             detail = json.loads(raw) if isinstance(raw, str) and raw else dict(raw or {})
             if not isinstance(detail, dict):
                 raise ValueError("商品详情格式异常")
-            if str(detail.get("item_status")) == "-2" and detail.get("item_status_desc") == "下架":
+            status = statuses[row.item_id]
+            label = {-2: "下架", -9: "审核中"}[status]
+            if str(detail.get("item_status")) == str(status) and detail.get("item_status_desc") == label:
                 continue
-            detail.update(item_status=-2, item_status_desc="下架")
+            detail.update(item_status=status, item_status_desc=label)
             metadata["detail"] = json.dumps(detail, ensure_ascii=False)
             row.metadata_json = metadata
             changed += 1
         await self.session.commit()
         return changed
 
-    async def _sync_offline_items(
+    async def _sync_listing_statuses(
         self, account: XYAccount, manager, active_ids: set[str], page_size: int, max_pages: int | None,
     ) -> tuple[int, bool]:
-        """只采信下架清单中的显式状态。缺页、限流或漏抓都不能作为下架依据。"""
-        from common.services.xianyu_seller_item_client import SELLER_ITEM_STATUS_OFFLINE
+        """只采信对应列表的明确状态，未出现在售列表不能作为下架依据。"""
+        from common.services.xianyu_seller_item_client import (
+            SELLER_ITEM_STATUS_OFFLINE, SELLER_ITEM_STATUS_REVIEW,
+        )
 
         local = await self.session.scalars(select(XYCatalogItem.item_id).where(
             XYCatalogItem.owner_id == account.owner_id, XYCatalogItem.account_pk == account.id,
@@ -589,33 +596,35 @@ class ItemService:
         pending = set(local.all()) - active_ids
         # 释放只读事务，避免翻页期间占用数据库连接。
         await self.session.commit()
-        matched: set[str] = set()
-        seen: set[str] = set()
-        page = 1
+        matched: dict[str, int] = {}
         incomplete = False
-        while pending:
-            result = await manager.get_item_list_info(page, page_size, item_status=SELLER_ITEM_STATUS_OFFLINE)
-            if not result.get("success"):
-                incomplete = True
+        for status in (SELLER_ITEM_STATUS_OFFLINE, SELLER_ITEM_STATUS_REVIEW):
+            seen: set[str] = set()
+            page = 1
+            while pending:
+                result = await manager.get_item_list_info(page, page_size, item_status=status)
+                if not result.get("success"):
+                    incomplete = True
+                    break
+                ids = {
+                    str(item["id"]) for item in result.get("items") or []
+                    if item.get("id") and str(item.get("item_status")) == status
+                }
+                matched.update(dict.fromkeys(pending & ids, int(status)))
+                pending.difference_update(ids)
+                if not pending or not result.get("has_more"):
+                    break
+                if not (ids - seen) or (max_pages and page >= max_pages):
+                    incomplete = True
+                    break
+                seen.update(ids)
+                page += 1
+                await asyncio.sleep(1)
+            if incomplete or not pending:
                 break
-            items = result.get("items") or []
-            offline = {
-                str(item["id"]) for item in items
-                if item.get("id") and str(item.get("item_status")) == SELLER_ITEM_STATUS_OFFLINE
-            }
-            matched.update(pending & offline)
-            pending.difference_update(offline)
-            if not pending or not result.get("has_more"):
-                break
-            if not (offline - seen) or (max_pages and page >= max_pages):
-                incomplete = True
-                break
-            seen.update(offline)
-            page += 1
-            await asyncio.sleep(1)
-        changed = await self.mark_items_offline(account, matched)
+        changed = await self._update_listing_statuses(account, matched)
         if incomplete or changed:
-            logger.info(f"账号[{account.account_id}]更新下架状态 {changed} 件，未完整同步={incomplete}")
+            logger.info(f"账号[{account.account_id}]更新商品状态 {changed} 件，未完整同步={incomplete}")
         return changed, incomplete
 
     async def fetch_all_items_from_accounts(
@@ -643,8 +652,8 @@ class ItemService:
         total_count = 0
         saved_count = 0
         success_account_count = 0
-        offline_updated = 0
-        offline_incomplete = False
+        status_updated = 0
+        status_incomplete = False
 
         for account in accounts:
             try:
@@ -652,10 +661,10 @@ class ItemService:
                     account=account,
                     page_size=page_size,
                     max_pages=max_pages,
-                    sync_offline=True,
+                    sync_listing_statuses=True,
                 )
-                offline_updated += result.get("offline_updated_count", 0)
-                offline_incomplete |= bool(result.get("offline_sync_incomplete"))
+                status_updated += result.get("status_updated_count", 0)
+                status_incomplete |= bool(result.get("status_sync_incomplete"))
                 account_success = bool(result.get("success"))
                 account_total_count = int(result.get("total_count") or 0)
                 account_saved_count = int(result.get("saved_count") or 0)
@@ -699,8 +708,8 @@ class ItemService:
             "success": success,
             "message": message,
             "account_count": len(accounts),
-            "offline_updated_count": offline_updated,
-            "offline_sync_incomplete": offline_incomplete,
+            "status_updated_count": status_updated,
+            "status_sync_incomplete": status_incomplete,
             "success_account_count": success_account_count,
             "failed_account_count": failed_account_count,
             "total_count": total_count,
